@@ -16,6 +16,7 @@
 package ac.simons.neo4j.migrations.core;
 
 import java.net.URL;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -74,6 +75,9 @@ public final class Migrations {
 	static final Constraint UNIQUE_VERSION = Constraint.forNode("__Neo4jMigration")
 		.named("unique_version___Neo4jMigration")
 		.unique(PROPERTY_MIGRATION_VERSION, PROPERTY_MIGRATION_TARGET);
+
+	// Memgraph drops constraints by definition only and does not take parentheses there.
+	private static final String MEMGRAPH_DROP_UNIQUE_VERSION = "DROP CONSTRAINT ON (n:__Neo4jMigration) ASSERT n.version, n.migrationTarget IS UNIQUE";
 
 	static final Index REPEATED_AT = Index.forRelationship("REPEATED")
 		.named("repeated_at__Neo4jMigration")
@@ -374,7 +378,7 @@ public final class Migrations {
 
 		CatalogBasedMigration.OperationContext operationContext = new CatalogBasedMigration.OperationContext(
 				neo4jVersion, neo4jEdition, (VersionedCatalog) this.context.getCatalog(), this.config,
-				this.context::getSession);
+				this.context::getSession, HBD.isMemgraph(this.context.getConnectionDetails()));
 
 		return Arrays.stream(refactorings)
 			.filter(Objects::nonNull)
@@ -506,7 +510,9 @@ public final class Migrations {
 					.forVersionAndEdition(cd.getServerVersion(), cd.getServerEdition());
 
 				return new DeletedChainsWithCounters(deletedChainsWithCounters,
-						session.run(renderer.render(UNIQUE_VERSION, dropConfig))
+						session
+							.run(HBD.isMemgraph(cd) ? MEMGRAPH_DROP_UNIQUE_VERSION
+									: renderer.render(UNIQUE_VERSION, dropConfig))
 							.consume()
 							.counters()
 							.constraintsRemoved());
@@ -882,7 +888,7 @@ public final class Migrations {
 		parameters.put("previousVersion", previousVersion.getValue());
 		parameters.put("appliedMigration", toProperties(appliedMigration));
 		parameters.put("installedBy", this.config.getOptionalInstalledBy().map(Values::value).orElse(Values.NULL));
-		parameters.put("executionTime", executionTime);
+		parameters.put("executionTime", Duration.ofMillis(executionTime));
 		parameters.put(PROPERTY_MIGRATION_TARGET, migrationTarget.orElse(null));
 
 		record ReplacedMigration(long oldRelId, long newMigrationNodeId) {
@@ -892,7 +898,7 @@ public final class Migrations {
 		if (repeated) {
 			uow = t -> {
 				t.run("MATCH (l:__Neo4jMigration) WHERE l.version = $appliedMigration['version'] AND coalesce(l.migrationTarget,'<default>') = coalesce($migrationTarget,'<default>') WITH l "
-						+ "CREATE (l) - [:REPEATED {checksum: $appliedMigration['checksum'], at: datetime({timezone: 'UTC'}), in: duration( {milliseconds: $executionTime} ), by: $installedBy, connectedAs: $neo4jUser}] -> (l)",
+						+ "CREATE (l) - [:REPEATED {checksum: $appliedMigration['checksum'], at: datetime({timezone: 'UTC'}), in: $executionTime, by: $installedBy, connectedAs: $neo4jUser}] -> (l)",
 						parameters)
 					.consume();
 				return Optional.empty();
@@ -920,7 +926,7 @@ public final class Migrations {
 				var createNewMigrationAndPath = """
 						OPTIONAL MATCH (p) -[om:MIGRATED_TO]-> (ot)
 						CREATE (c:__Neo4jMigration) SET c = $appliedMigration, c.migrationTarget = $migrationTarget
-						MERGE (p) - [:MIGRATED_TO {at: datetime({timezone: 'UTC'}), in: duration( {milliseconds: $executionTime} ), by: $installedBy, connectedAs: $neo4jUser}] -> (c)
+						MERGE (p) - [:MIGRATED_TO {at: datetime({timezone: 'UTC'}), in: $executionTime, by: $installedBy, connectedAs: $neo4jUser}] -> (c)
 						RETURN id(c) AS insertedId, id(om) AS oldRelId, properties(om), id(ot) AS oldEndId
 						""";
 

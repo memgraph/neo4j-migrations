@@ -50,6 +50,7 @@ import org.neo4j.driver.Session;
 import org.neo4j.driver.SessionConfig;
 import org.neo4j.driver.SimpleQueryRunner;
 import org.neo4j.driver.TransactionConfig;
+import org.neo4j.driver.exceptions.Neo4jException;
 import org.neo4j.driver.summary.ResultSummary;
 import org.neo4j.driver.summary.SummaryCounters;
 
@@ -94,6 +95,14 @@ final class DefaultCypherResource implements CypherResource {
 	@SuppressWarnings("squid:S5852")
 	private static final Pattern CALL_PATTERN = Pattern.compile(
 			"(?ims)(?<!`)([^`\\s*+]\\s*+CALL\\s*+(?:\\(.+?\\)\\s*+)?\\{.*}\\s*+(?<transactionClause>IN(?<concurrency>.+?)TRANSACTIONS)?)(?!`)");
+
+	/**
+	 * Index and constraint statements, after leading single line comments. Memgraph runs
+	 * them only in auto-commit transactions; other such statements are caught by
+	 * {@link HBD#isMemgraphAutoCommitOnly}.
+	 */
+	private static final Pattern MEMGRAPH_SCHEMA_PATTERN = Pattern
+		.compile("(?i)^(?:\\s*//[^\\n]*\\n)*\\s*(?:CREATE|DROP)\\s+(?:\\w+\\s+)*?(?:INDEX|CONSTRAINT)\\b");
 
 	private static final Pattern PATTERN_CALL_CONCURRENCY = Pattern.compile("(?ims)(-\\d+|\\d+)?\\s*CONCURRENT");
 
@@ -217,8 +226,10 @@ final class DefaultCypherResource implements CypherResource {
 
 				List<String> statementsForDatabase = databaseAndStatements.statements();
 
+				boolean memgraph = HBD.isMemgraph(context.getConnectionDetails());
 				var statementsNeedingImplicitTransactions = statementsForDatabase.stream()
-					.filter(statement -> getTransactionMode(statement) == TransactionMode.IMPLICIT)
+					.filter(statement -> getTransactionMode(statement) == TransactionMode.IMPLICIT
+							|| memgraph && MEMGRAPH_SCHEMA_PATTERN.matcher(statement).find())
 					.collect(Collectors.toSet());
 
 				int numberOfStatements;
@@ -234,7 +245,7 @@ final class DefaultCypherResource implements CypherResource {
 							cypherResource.getIdentifier());
 					numberOfStatements = executeInSeparateTransactions(session, transactionConfig,
 							context.getConfig().getCypherVersion(), statementsForDatabase,
-							statementsNeedingImplicitTransactions);
+							statementsNeedingImplicitTransactions, memgraph);
 
 				}
 				else if (transactionMode == MigrationsConfig.TransactionMode.PER_MIGRATION) {
@@ -242,14 +253,27 @@ final class DefaultCypherResource implements CypherResource {
 					LOGGER.log(Level.FINE, "Executing statements in script \"{0}\" in one transaction",
 							cypherResource.getIdentifier());
 					Counters c = Counters.empty();
-					numberOfStatements = session.executeWrite(t -> {
-						int cnt = 0;
-						for (String statement : statementsForDatabase) {
-							c.add(run(context.getConfig().getCypherVersion(), t, statement));
-							++cnt;
+					try {
+						numberOfStatements = session.executeWrite(t -> {
+							int cnt = 0;
+							for (String statement : statementsForDatabase) {
+								c.add(run(context.getConfig().getCypherVersion(), t, statement));
+								++cnt;
+							}
+							return cnt;
+						}, transactionConfig);
+					}
+					catch (Neo4jException ex) {
+						if (!(memgraph && HBD.isMemgraphAutoCommitOnly(ex))) {
+							throw ex;
 						}
-						return cnt;
-					}, transactionConfig);
+						// Memgraph refused a statement before running it and rolled back the
+						// transaction: rerun the script one statement at a time.
+						LOGGER.log(Level.FINE, "Executing statements contained in script \"{0}\" in separate transactions",
+								cypherResource.getIdentifier());
+						numberOfStatements = executeInSeparateTransactions(session, transactionConfig,
+								context.getConfig().getCypherVersion(), statementsForDatabase, Set.of(), true);
+					}
 					HBD.vladimirAndEstragonMayWait(session, c);
 				}
 				else {
@@ -263,20 +287,33 @@ final class DefaultCypherResource implements CypherResource {
 
 	private static int executeInSeparateTransactions(Session session, TransactionConfig transactionConfig,
 			CypherVersion cypherVersion, List<String> executableStatements,
-			Set<String> statementsNeedingImplicitTransactions) {
+			Set<String> statementsNeedingImplicitTransactions, boolean memgraph) {
 
 		int numberOfStatements = 0;
 		Counters counters = Counters.empty();
 		for (String statement : executableStatements) {
 			if (statementsNeedingImplicitTransactions.contains(statement)) {
 				++numberOfStatements;
-				run(cypherVersion, session, statement);
+				if (memgraph) {
+					HBD.retryOnMemgraphStorageAccess(() -> run(cypherVersion, session, statement));
+				}
+				else {
+					run(cypherVersion, session, statement);
+				}
+				continue;
 			}
-			else {
+			try {
 				numberOfStatements += session.executeWrite(t -> {
 					run(cypherVersion, t, statement);
 					return 1;
 				}, transactionConfig);
+			}
+			catch (Neo4jException ex) {
+				if (!(memgraph && HBD.isMemgraphAutoCommitOnly(ex))) {
+					throw ex;
+				}
+				++numberOfStatements;
+				HBD.retryOnMemgraphStorageAccess(() -> run(cypherVersion, session, statement));
 			}
 		}
 		HBD.vladimirAndEstragonMayWait(session, counters);

@@ -35,6 +35,7 @@ import org.neo4j.driver.Result;
 import org.neo4j.driver.Session;
 import org.neo4j.driver.SessionConfig;
 import org.neo4j.driver.TransactionCallback;
+import org.neo4j.driver.Value;
 import org.neo4j.driver.exceptions.ClientException;
 import org.neo4j.driver.summary.DatabaseInfo;
 import org.neo4j.driver.summary.Notification;
@@ -187,7 +188,40 @@ final class DefaultMigrationContext implements MigrationContext {
 		}
 	}
 
+	/**
+	 * Memgraph names itself in the Bolt server agent unless {@code --bolt-server-name-for-init}
+	 * overrides it. Its {@code dbms.components()} alias lists a {@code Memgraph} row, and
+	 * its error codes start with {@code Memgraph.}.
+	 */
+	private boolean isMemgraph() {
+		try (Session session = this.getSchemaSession()) {
+			Result result = session.run("CALL dbms.components() YIELD name RETURN collect(name) AS names");
+			boolean memgraphComponent = result.single().get("names").asList().contains("Memgraph");
+			return memgraphComponent || result.consume().server().agent().contains("Memgraph");
+		}
+		catch (ClientException ex) {
+			return ex.code() != null && ex.code().startsWith("Memgraph.");
+		}
+	}
+
+	private ConnectionDetails getMemgraphConnectionDetails() {
+		try (Session session = this.getSchemaSession()) {
+			// SHOW statements are auto-commit only on Memgraph.
+			String version = session.run("SHOW VERSION").single().get(0).asString();
+			Value user = session.run("SHOW CURRENT USER").single().get(0);
+			String database = session.run("SHOW DATABASE").single().get(0).asString();
+			ServerInfo serverInfo = session.run("RETURN 1").consume().server();
+			String targetDatabase = getConfig().getMigrationTargetIn(this).orElse(database);
+			return ConnectionDetails.of(serverInfo.address(), HBD.MEMGRAPH_PREFIX + version, "community",
+					user.isNull() ? "anonymous" : user.asString(), targetDatabase, database, "memgraph");
+		}
+	}
+
 	private ConnectionDetails getConnectionDetails0() {
+
+		if (isMemgraph()) {
+			return getMemgraphConnectionDetails();
+		}
 
 		TransactionCallback<ExtendedResultSummary> extendedResultSummaryTransactionWork;
 		if (hasDbmsProcedures()) {

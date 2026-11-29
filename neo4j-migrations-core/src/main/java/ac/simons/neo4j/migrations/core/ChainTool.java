@@ -115,7 +115,7 @@ final class ChainTool {
 		try (var session = context.getSchemaSession()) {
 			var duplicateVersions = session
 				.run("""
-						MATCH (n:__Neo4jMigration WHERE coalesce(n.migrationTarget, '<default>') = coalesce($migrationTarget,'<default>'))
+						MATCH (n:__Neo4jMigration) WHERE coalesce(n.migrationTarget, '<default>') = coalesce($migrationTarget,'<default>')
 						WITH n.version AS version, n.migrationTarget AS migrationTarget, count(*) AS cnt
 						ORDER BY n.version
 						WHERE cnt > 1
@@ -140,7 +140,7 @@ final class ChainTool {
 			List<MigrationVersion> duplicateVersions) {
 
 		var cypher = """
-				MATCH (n:__Neo4jMigration WHERE n.version = $version AND coalesce(n.migrationTarget, '<default>') = coalesce($migrationTarget,'<default>'))
+				MATCH (n:__Neo4jMigration) WHERE n.version = $version AND coalesce(n.migrationTarget, '<default>') = coalesce($migrationTarget,'<default>')
 				OPTIONAL MATCH (predecessor:__Neo4jMigration)-[inRel:MIGRATED_TO]->(n)
 				WITH n,
 				     inRel.at AS inAt,
@@ -200,7 +200,7 @@ final class ChainTool {
 				WHERE coalesce(pm.migrationTarget, '<default>') = coalesce($migrationTarget,'<default>')
 				AND coalesce(pm.migrationTarget, '<default>') = coalesce(nm.migrationTarget, '<default>')
 				CREATE (im:__Neo4jMigration {version: $version})
-				CREATE (pm)-[nl:MIGRATED_TO {at: datetime({timezone: 'UTC'}), in: duration( {milliseconds: 0} ), by: $installedBy, connectedAs: $neo4jUser}]-> (im)
+				CREATE (pm)-[nl:MIGRATED_TO {at: datetime({timezone: 'UTC'}), in: duration('PT0S'), by: $installedBy, connectedAs: $neo4jUser}]-> (im)
 				CREATE (im)-[nr:MIGRATED_TO]->(nm)
 				SET im = $insertedMigration, im.migrationTarget = $migrationTarget,
 				    nr = properties(pr)
