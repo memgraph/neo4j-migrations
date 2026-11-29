@@ -205,7 +205,6 @@ final class ChainTool {
 				SET im = $insertedMigration, im.migrationTarget = $migrationTarget,
 				    nr = properties(pr)
 				DELETE pr
-				RETURN *
 				""";
 
 		var lastKnownVersion = this.currentElements.keySet()

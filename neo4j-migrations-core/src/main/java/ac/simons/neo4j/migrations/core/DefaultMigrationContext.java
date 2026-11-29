@@ -170,37 +170,29 @@ final class DefaultMigrationContext implements MigrationContext {
 	// We cannot jump on GQL codes here easily, given we want to keep support for 4.4 and
 	// older
 	// servers. They don't have those error codes, and the method would just blow up.
+	// Returns null on Memgraph: it names itself in the Bolt agent unless
+	// --bolt-server-name-for-init overrides it, and its error codes start with "Memgraph.".
 	@SuppressWarnings("deprecation")
-	private boolean hasDbmsProcedures() {
+	private @Nullable Boolean hasDbmsProcedures() {
 
 		try (Session session = this.getSchemaSession()) {
 			ResultSummary consume = session.run("EXPLAIN CALL dbms.procedures() YIELD name RETURN count(*)").consume();
+			if (consume.server().agent().contains("Memgraph")) {
+				return null;
+			}
 			return consume.notifications()
 				.stream()
 				.map(Notification::code)
 				.noneMatch(Neo4jCodes.FEATURE_DEPRECATION_WARNING::equals);
 		}
 		catch (ClientException ex) {
+			if (ex.code() != null && ex.code().startsWith("Memgraph.")) {
+				return null;
+			}
 			if (Neo4jCodes.PROCEDURE_NOT_FOUND.equals(ex.code())) {
 				return false;
 			}
 			throw ex;
-		}
-	}
-
-	/**
-	 * Memgraph names itself in the Bolt server agent unless {@code --bolt-server-name-for-init}
-	 * overrides it. Its {@code dbms.components()} alias lists a {@code Memgraph} row, and
-	 * its error codes start with {@code Memgraph.}.
-	 */
-	private boolean isMemgraph() {
-		try (Session session = this.getSchemaSession()) {
-			Result result = session.run("CALL dbms.components() YIELD name RETURN collect(name) AS names");
-			boolean memgraphComponent = result.single().get("names").asList().contains("Memgraph");
-			return memgraphComponent || result.consume().server().agent().contains("Memgraph");
-		}
-		catch (ClientException ex) {
-			return ex.code() != null && ex.code().startsWith("Memgraph.");
 		}
 	}
 
@@ -219,12 +211,13 @@ final class DefaultMigrationContext implements MigrationContext {
 
 	private ConnectionDetails getConnectionDetails0() {
 
-		if (isMemgraph()) {
+		Boolean dbmsProcedures = hasDbmsProcedures();
+		if (dbmsProcedures == null) {
 			return getMemgraphConnectionDetails();
 		}
 
 		TransactionCallback<ExtendedResultSummary> extendedResultSummaryTransactionWork;
-		if (hasDbmsProcedures()) {
+		if (dbmsProcedures) {
 			extendedResultSummaryTransactionWork = tx -> {
 				Result result = tx.run("""
 						CALL dbms.procedures() YIELD name
