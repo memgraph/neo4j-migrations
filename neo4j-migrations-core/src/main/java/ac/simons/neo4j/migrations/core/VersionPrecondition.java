@@ -102,11 +102,9 @@ final class VersionPrecondition extends AbstractPrecondition implements Precondi
 
 	@Override
 	public boolean isMet(MigrationContext migrationContext) {
-		String serverVersion = migrationContext.getConnectionDetails().getServerVersion();
-		if (HBD.isMemgraph(migrationContext.getConnectionDetails())) {
-			// Version preconditions name Neo4j versions; Memgraph never meets them.
-			return false;
-		}
+		// Version preconditions name Neo4j versions; Memgraph reports Neo4j 5.9.0 in dbms.components().
+		String serverVersion = HBD.isMemgraph(migrationContext.getConnectionDetails()) ? "Neo4j/5.9.0"
+				: migrationContext.getConnectionDetails().getServerVersion();
 		if (this.mode == Mode.EXACT) {
 			return serverVersion != null && this.versions.stream().anyMatch(serverVersion::startsWith);
 		}
