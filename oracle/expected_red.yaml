@@ -1,40 +1,9 @@
 # Scenarios that must be red, each with the lanes that turn it green (gate G, plan §8).
 # compare.py --done <lanes>: a scenario is expected red while any of its lanes is not done.
-# B, C, neo4j_form_duplicate, block_comment_ddl, memgraph_only_in_ddl_script need s3: their DDL
-# commits before the refused statement, and only revert removes it.
-# m1 = Memgraph IS NODE KEY build; s2 = routing and rules; s3 = per-statement revert and leftovers.
-# Delete a lane from an entry when its slice lands; delete the entry when it is empty.
+# m1 = Memgraph IS NODE KEY build; s2 = routing and rules and s3 = per-statement revert and leftovers (both landed,
+# their entries removed). Delete a lane from an entry when its slice lands; delete the entry when it is empty.
 red_until:
-  A2: [s3]
-  B: [s2, s3]
-  C: [s2, s3]
-  B_trigger: [s2]
-  neo4j_form_duplicate: [s2, s3]
-  block_comment_ddl: [s2, s3]
-  readmode_set: [s2]
-  readmode_merge: [s2]
-  readmode_delete: [s2]
-  version_order_differs: [s2]
-  memgraph_only_first: [s2]
-  memgraph_only_in_ddl_script: [s2, s3]
-  neo4j_form_duplicate_later: [s2]
-  revert_index_single_named: [s3]
-  revert_index_single_unnamed: [s3]
-  revert_index_composite_named: [s3]
-  revert_index_composite_unnamed: [s3]
-  revert_unique_single_named: [s3]
-  revert_unique_single_unnamed: [s3]
-  revert_unique_composite_named: [s3]
-  revert_unique_composite_unnamed: [s3]
-  revert_exists_named: [s3]
-  revert_exists_unnamed: [s3]
-  other_kind_leftover: [s3]
-  foreign_create_during_script: [s3]
-  foreign_drop_reported: [s3]
-  preexisting_duplicate_survives: [s3]
-  unparsed_kind_mid_script: [s3]
-  revert_drop_fails: [s3]
-  node_key_partial_drop: [m1, s3]
   node_key_create: [m1]
-  node_key_revert: [m1, s3]
-  node_key_duplicate: [m1, s2]
+  node_key_revert: [m1]
+  node_key_duplicate: [m1]
+  node_key_partial_drop: [m1]
