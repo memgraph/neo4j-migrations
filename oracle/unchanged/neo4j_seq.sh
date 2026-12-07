@@ -9,3 +9,6 @@ s() {
     | sed -E 's/\[[0-9]{4}-[^]]*\] //g; s/PT[0-9.]+S/PT<d>S/g' | tr '\n' ' ' | cut -c1-300)"
 }
 s migrate; s delete 002; s validate; s repair; s validate; s clean all
+# Failing callbacks: schema + write in one callback, then a database error.
+printf 'CREATE INDEX cb_idx IF NOT EXISTS FOR (n:Cb) ON (n.p);\nMERGE (:Cb {p: 1});\n' > "$W/afterMigrate.cypher"; s migrate
+printf 'CALL no.such_proc();\n' > "$W/afterMigrate.cypher"; s migrate

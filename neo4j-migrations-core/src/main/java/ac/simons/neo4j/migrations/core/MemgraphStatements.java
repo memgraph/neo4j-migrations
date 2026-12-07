@@ -31,19 +31,24 @@ import org.neo4j.driver.exceptions.Neo4jException;
 final class MemgraphStatements {
 
 	/**
-	 * Index and constraint statements, after leading single line comments. Memgraph runs
-	 * them only in auto-commit transactions; other such statements are caught by
+	 * Leading line and block comments.
+	 */
+	private static final String COMMENTS = "(?:\\s*(?://[^\\n]*(?:\\n|$)|/\\*.*?\\*/))*";
+
+	/**
+	 * Index and constraint statements, after leading comments. Memgraph runs them only in
+	 * auto-commit transactions; other such statements are caught by
 	 * {@link HBD#isMemgraphAutoCommitOnly}.
 	 */
 	private static final Pattern SCHEMA_PATTERN = Pattern
-		.compile("(?i)^(?:\\s*//[^\\n]*\\n)*\\s*(?:CREATE|DROP)\\s+(?:\\w+\\s+)*?(?:INDEX|CONSTRAINT)\\b");
+		.compile("(?is)^" + COMMENTS + "\\s*(?:CREATE|DROP)\\s+(?:\\w+\\s+)*?(?:INDEX|CONSTRAINT)\\b");
 
 	/**
 	 * Neo4j 5 CREATE header: optional name, optional {@code IF NOT EXISTS}, then
 	 * {@code FOR}. Memgraph forms continue with {@code ON} instead.
 	 */
 	private static final Pattern NEO4J_FORM_CREATE_PATTERN = Pattern
-		.compile("(?i)^(?:\\s*//[^\\n]*\\n)*\\s*CREATE\\s+(?:\\w+\\s+)*?(?:INDEX|CONSTRAINT)"
+		.compile("(?is)^" + COMMENTS + "\\s*CREATE\\s+(?:\\w+\\s+)*?(?:INDEX|CONSTRAINT)"
 				+ "(?:\\s+(?:`[^`]*`|\\w+))??(?<ifNotExists>\\s+IF\\s+NOT\\s+EXISTS)?\\s+FOR\\b");
 
 	private static final String MEMGRAPH_CODE_PREFIX = "Memgraph.";
@@ -151,8 +156,8 @@ final class MemgraphStatements {
 
 	static String alreadyExists(String version, int statement, String title) {
 		return String.format(
-				"Migration %s, statement %d: %s already exists and the statement has no IF NOT EXISTS. It may be left over from an interrupted run of %s (tool killed, or history write failed); drop it, then run migrate again.",
-				version, statement, existingObject(title), version);
+				"Migration %s, statement %d: %s already exists and the statement has no IF NOT EXISTS. It may be left over from an interrupted run of %s (tool killed, or history write failed); drop every index and constraint of migration %s that already exists, then run migrate again.",
+				version, statement, existingObject(title), version, version);
 	}
 
 	static String alreadyExistsWarning(String version, int statement, String title) {
@@ -207,6 +212,23 @@ final class MemgraphStatements {
 	 */
 	static String revertReport(String version, String causeLine, List<String> dropped, List<FailedDrop> failedDrops,
 			List<String> leftovers, List<String> foreignDrops) {
+		return revertReport(version, causeLine, dropped, failedDrops, leftovers, List.of(), foreignDrops);
+	}
+
+	/**
+	 * The error of a failed script after the revert, with the objects that existed before
+	 * the script and that the script itself dropped (the revert never re-creates).
+	 * @param version the migration version
+	 * @param causeLine see {@link #causeLine}
+	 * @param dropped the objects the revert dropped, in drop order
+	 * @param failedDrops the DROP statements that failed, each with the reason
+	 * @param leftovers what the revert cannot undo
+	 * @param ownDrops objects that existed before the script and that it dropped
+	 * @param foreignDrops objects another session dropped during the script
+	 * @return the message
+	 */
+	static String revertReport(String version, String causeLine, List<String> dropped, List<FailedDrop> failedDrops,
+			List<String> leftovers, List<String> ownDrops, List<String> foreignDrops) {
 		StringBuilder sb = new StringBuilder(causeLine).append('\n');
 		sb.append(dropped.isEmpty() ? "Revert: nothing to drop." : "Revert: dropped " + String.join(", ", dropped) + ".")
 			.append('\n');
@@ -217,6 +239,9 @@ final class MemgraphStatements {
 		}
 		if (!leftovers.isEmpty()) {
 			sb.append(leftovers(leftovers)).append('\n');
+		}
+		if (!ownDrops.isEmpty()) {
+			sb.append("Dropped by the migration, not restored: ").append(String.join(", ", ownDrops)).append(".\n");
 		}
 		if (!foreignDrops.isEmpty()) {
 			sb.append("Dropped by another session during the migration, not restored: ")

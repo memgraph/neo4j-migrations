@@ -789,7 +789,12 @@ public final class Migrations {
 	 * @return the error to throw
 	 */
 	static MigrationsException callbackFailure(String callback, Exception ex) {
-		return new MigrationsException("Could not invoke " + callback + ".", ex);
+		String message = "Could not invoke " + callback + ".";
+		// The CLI prints a cause only for a database error; a Memgraph script error is complete text.
+		if (ex instanceof MemgraphScriptException) {
+			message = message + "\n" + ex.getMessage();
+		}
+		return new MigrationsException(message, ex);
 	}
 
 	/**

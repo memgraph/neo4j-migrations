@@ -18,8 +18,10 @@ package ac.simons.neo4j.migrations.core;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.logging.Level;
@@ -54,10 +56,14 @@ final class MemgraphSchemaScript {
 
 	private final Duration maxWait;
 
-	// Revert state of the one execute() call: snapshots, created objects, foreign drops.
-	private final List<SchemaObject> created = new ArrayList<>();
+	// Revert state of the one execute() call: snapshots, created objects, own and foreign drops.
+	private final Set<SchemaObject> created = new LinkedHashSet<>();
+
+	private final Set<SchemaObject> ownDrops = new LinkedHashSet<>();
 
 	private final Set<SchemaObject> foreignDrops = new LinkedHashSet<>();
+
+	private Set<SchemaObject> initial = Set.of();
 
 	private @Nullable Set<SchemaObject> last;
 
@@ -127,6 +133,9 @@ final class MemgraphSchemaScript {
 					continue;
 				}
 				if (!memgraphOnly.isEmpty()) {
+					if (!(schemaRejection || memgraphOnlyRejection || MemgraphStatements.isReadModeRefusal(ex))) {
+						throw ex;
+					}
 					throw new MemgraphScriptException(MemgraphStatements.memgraphOnly(this.version, memgraphOnly.get(0)),
 							ex);
 				}
@@ -147,18 +156,31 @@ final class MemgraphSchemaScript {
 				throw new MemgraphScriptException(MemgraphStatements.memgraphOnly(this.version, memgraphOnly.get(0)));
 			}
 		}
+		List<String> ran = new ArrayList<>();
 		for (int number : memgraphOnly) {
-			HBD.retryOnMemgraphStorageAccess(
-					() -> DefaultCypherResource.run(this.cypherVersion, this.session, statements.get(number - 1)),
-					this.maxWait);
+			this.current = number;
+			try {
+				HBD.retryOnMemgraphStorageAccess(
+						() -> DefaultCypherResource.run(this.cypherVersion, this.session, statements.get(number - 1)),
+						this.maxWait);
+			}
+			catch (RuntimeException ex) {
+				if (ran.isEmpty()) {
+					throw ex;
+				}
+				throw new MemgraphScriptException(MemgraphStatements.revertReport(this.version,
+						MemgraphStatements.causeLine(this.version, number, ex), List.of(), List.of(), ran, List.of()), ex);
+			}
+			ran.add("statement " + number);
 		}
 		return statements.size();
 	}
 
 	/**
-	 * Runs one schema statement between two schema snapshots. A new snapshot before it is
-	 * needed only when another statement ran since the last one: another session can
-	 * change the schema only while this one runs no statement.
+	 * Runs one schema statement between two schema snapshots. The snapshot after the
+	 * previous schema statement is the one before this statement unless another statement
+	 * ran since. A change by another session between the two snapshots counts as this
+	 * statement's (inherent in the snapshot diff).
 	 */
 	@SuppressWarnings("deprecation")
 	private void runSchemaStatement(int number, String statement) {
@@ -190,19 +212,23 @@ final class MemgraphSchemaScript {
 	}
 
 	// Snapshot S(i) after statement i: what appeared since the snapshot before it was
-	// created by it, unless it reported AlreadyExists (D2).
+	// created by it, unless it reported AlreadyExists (D2); what vanished, it dropped.
 	private void afterSchemaStatement(Set<SchemaObject> after) {
 		if (!this.alreadyExists) {
 			this.created.addAll(MemgraphSchema.minus(after, this.before));
 		}
+		this.ownDrops.addAll(MemgraphSchema.minus(this.before, after));
 		this.inSchemaStatement = false;
 	}
 
-	// Objects missing from a new snapshot were dropped by another session: migrations
-	// never drop (D5).
+	// Outside a schema statement, an object missing from a new snapshot was dropped by
+	// another session.
 	private Set<SchemaObject> takeSnapshot() {
 		Set<SchemaObject> snapshot = MemgraphSchema.snapshot(this.session);
-		if (this.last != null) {
+		if (this.last == null) {
+			this.initial = snapshot;
+		}
+		else if (!this.inSchemaStatement) {
 			this.foreignDrops.addAll(MemgraphSchema.minus(this.last, snapshot));
 		}
 		this.last = snapshot;
@@ -215,6 +241,7 @@ final class MemgraphSchemaScript {
 			return cause;
 		}
 		Set<SchemaObject> end;
+		boolean endKnown = true;
 		try {
 			// The failed statement can have committed before its error arrived.
 			end = takeSnapshot();
@@ -223,16 +250,20 @@ final class MemgraphSchemaScript {
 			}
 		}
 		catch (RuntimeException ex) {
+			// Without an end snapshot, drop every created object the script did not drop.
 			cause.addSuppressed(ex);
-			return cause;
+			end = new LinkedHashSet<>(this.created);
+			end.removeAll(this.ownDrops);
+			endKnown = false;
 		}
-		List<String> dropped = new ArrayList<>();
+		// Objects that existed before the script are never dropped (D5: drop only).
+		Map<SchemaObject, String> sent = new LinkedHashMap<>();
 		List<MemgraphStatements.FailedDrop> failedDrops = new ArrayList<>();
 		List<String> leftovers = new ArrayList<>();
 		List<SchemaObject> toDrop = new ArrayList<>(this.created);
 		Collections.reverse(toDrop);
 		for (SchemaObject object : toDrop) {
-			if (!end.contains(object)) {
+			if (!end.contains(object) || this.initial.contains(object)) {
 				continue;
 			}
 			Optional<String> drop = object.renderDrop();
@@ -242,25 +273,56 @@ final class MemgraphSchemaScript {
 			}
 			try {
 				HBD.retryOnMemgraphStorageAccess(() -> this.session.run(drop.get()).consume(), this.maxWait);
-				dropped.add(object.describe());
+				sent.put(object, drop.get());
 			}
 			catch (Neo4jException ex) {
 				failedDrops.add(new MemgraphStatements.FailedDrop(drop.get(), String.valueOf(ex.getMessage())));
 			}
 		}
-		List<String> foreign = Stream.concat(this.foreignDrops.stream(), this.created.stream())
-			.filter(o -> !end.contains(o))
-			.distinct()
-			.map(SchemaObject::describe)
-			.toList();
-		if (dropped.isEmpty() && failedDrops.isEmpty() && leftovers.isEmpty() && foreign.isEmpty()) {
+		checkDropped(sent, failedDrops, cause);
+		List<String> dropped = sent.keySet().stream().map(SchemaObject::describe).toList();
+		Set<SchemaObject> endState = end;
+		List<String> own = !endKnown ? List.of()
+				: this.ownDrops.stream()
+					.filter(o -> this.initial.contains(o) && !endState.contains(o))
+					.map(SchemaObject::describe)
+					.toList();
+		List<String> foreign = !endKnown ? List.of()
+				: Stream.concat(this.foreignDrops.stream(), this.created.stream())
+					.filter(o -> !endState.contains(o) && !this.ownDrops.contains(o))
+					.distinct()
+					.map(SchemaObject::describe)
+					.toList();
+		if (dropped.isEmpty() && failedDrops.isEmpty() && leftovers.isEmpty() && own.isEmpty() && foreign.isEmpty()) {
 			return cause;
 		}
-		return new MemgraphScriptException(
-				MemgraphStatements.revertReport(this.version,
-						MemgraphStatements.causeLine(this.version, this.current, cause), dropped, failedDrops,
-						leftovers, foreign),
-				cause);
+		return new MemgraphScriptException(MemgraphStatements.revertReport(this.version,
+				MemgraphStatements.causeLine(this.version, this.current, cause), dropped, failedDrops, leftovers, own,
+				foreign), cause);
+	}
+
+	// Memgraph answers a DROP of a missing object with a notification, not an error: an
+	// object still present after its DROP moves to the failed drops.
+	private void checkDropped(Map<SchemaObject, String> sent, List<MemgraphStatements.FailedDrop> failedDrops,
+			RuntimeException cause) {
+		if (sent.isEmpty()) {
+			return;
+		}
+		Set<SchemaObject> after;
+		try {
+			after = MemgraphSchema.snapshot(this.session);
+		}
+		catch (RuntimeException ex) {
+			cause.addSuppressed(ex);
+			return;
+		}
+		sent.entrySet().removeIf(entry -> {
+			if (!after.contains(entry.getKey())) {
+				return false;
+			}
+			failedDrops.add(new MemgraphStatements.FailedDrop(entry.getValue(), "still present after the DROP"));
+			return true;
+		});
 	}
 
 }
