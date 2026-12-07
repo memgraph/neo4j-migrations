@@ -4,7 +4,9 @@
 # and the unchanged-Neo4j-path sequence (§7). Exit 0 only when the red set equals expected_red.yaml and the
 # sequence is unchanged. --record-seq rewrites unchanged/neo4j_seq.expected with the upstream CLI first.
 # Env: MEMGRAPH (binary), NEO4J_IMAGE, UP_CLI, FORK_CLI (CLI dirs; FORK_CLI default: unzip of this tree's cli
-# build), JAVA_HOME, PY, OUT (results dir, default oracle/out).
+# build), JAVA_HOME, PY, OUT (results dir, default oracle/out). Memgraph inherits MEMGRAPH_ENTERPRISE_LICENSE and
+# MEMGRAPH_ORGANIZATION_NAME as it reads them itself: set = Enterprise; for Community run under `env -u` for both.
+# The edition of each run is written to OUT/edition.
 set -u
 ORACLE=$(cd "$(dirname "$0")" && pwd); SRC=$(dirname "$ORACLE"); F1=$(dirname "$SRC")
 MEMGRAPH=${MEMGRAPH:-$HOME/work/memgraph/build/memgraph}
@@ -41,6 +43,13 @@ stop_memgraph() {
 cleanup() { stop_memgraph; docker rm -f "$NEO_NAME" >/dev/null 2>&1; rm -rf "$OUT/work"; }
 trap cleanup EXIT; trap 'exit 130' INT TERM
 
+# Reads only the is_valid row of SHOW LICENSE INFO; never prints the key or the organization name.
+check_edition() {
+  local v; v=$("$PY" -I -c "import neo4j
+with neo4j.GraphDatabase.driver('bolt://localhost:$MG_PORT', auth=None) as d, d.session() as s:
+    print(next(str(r['value']) for r in s.run('SHOW LICENSE INFO') if r['license info'] == 'is_valid'))")
+  case "$v" in True) echo enterprise ;; False) echo community ;; *) echo "unknown ($v)" ;; esac >> "$OUT/edition"
+}
 start_memgraph() {
   MG_PORT=$(free_port); local mon met; mon=$(free_port); met=$(free_port); rm -rf "$MG_DIR"
   (cd "$(dirname "$MEMGRAPH")/.." && exec "$MEMGRAPH" --bolt-port "$MG_PORT" --monitoring-port "$mon" \
@@ -50,7 +59,7 @@ start_memgraph() {
     --query-modules-directory=build/query_modules,query_modules) > "$OUT/memgraph.log" 2>&1 &
   MG_PID=$!
   for _ in $(seq 60); do
-    "$PY" -c "import socket;socket.create_connection(('localhost',$MG_PORT),1)" 2>/dev/null && return 0
+    "$PY" -c "import socket;socket.create_connection(('localhost',$MG_PORT),1)" 2>/dev/null && { check_edition; return 0; }
     kill -0 "$MG_PID" 2>/dev/null || break; sleep 0.25
   done
   echo "memgraph did not start"; tail -5 "$OUT/memgraph.log"; exit 2
@@ -75,6 +84,7 @@ for s in "${NAMES[@]}"; do
 done
 
 "$PY" -I "$ORACLE/compare.py" "$OUT" --done "$DONE" "${NAMES[@]}"; rc=$?
+echo "memgraph edition: $(sort -u "$OUT/edition" | tr '\n' ' ')"
 if [ "$SEQ" = 1 ]; then
   if [ "$RECORD" = 1 ]; then
     reset_neo4j
