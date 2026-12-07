@@ -96,14 +96,6 @@ final class DefaultCypherResource implements CypherResource {
 	private static final Pattern CALL_PATTERN = Pattern.compile(
 			"(?ims)(?<!`)([^`\\s*+]\\s*+CALL\\s*+(?:\\(.+?\\)\\s*+)?\\{.*}\\s*+(?<transactionClause>IN(?<concurrency>.+?)TRANSACTIONS)?)(?!`)");
 
-	/**
-	 * Index and constraint statements, after leading single line comments. Memgraph runs
-	 * them only in auto-commit transactions; other such statements are caught by
-	 * {@link HBD#isMemgraphAutoCommitOnly}.
-	 */
-	private static final Pattern MEMGRAPH_SCHEMA_PATTERN = Pattern
-		.compile("(?i)^(?:\\s*//[^\\n]*\\n)*\\s*(?:CREATE|DROP)\\s+(?:\\w+\\s+)*?(?:INDEX|CONSTRAINT)\\b");
-
 	private static final Pattern PATTERN_CALL_CONCURRENCY = Pattern.compile("(?ims)(-\\d+|\\d+)?\\s*CONCURRENT");
 
 	private static final Pattern USING_PERIODIC_PATTERN = Pattern
@@ -229,7 +221,7 @@ final class DefaultCypherResource implements CypherResource {
 				boolean memgraph = HBD.isMemgraph(context.getConnectionDetails());
 				var statementsNeedingImplicitTransactions = statementsForDatabase.stream()
 					.filter(statement -> getTransactionMode(statement) == TransactionMode.IMPLICIT
-							|| memgraph && MEMGRAPH_SCHEMA_PATTERN.matcher(statement).find())
+							|| memgraph && MemgraphStatements.isSchema(statement))
 					.collect(Collectors.toSet());
 
 				int numberOfStatements;
@@ -403,6 +395,10 @@ final class DefaultCypherResource implements CypherResource {
 	}
 
 	static Counters run(CypherVersion cypherVersion, SimpleQueryRunner runner, String statement) {
+		return Counters.of(runForSummary(cypherVersion, runner, statement).counters());
+	}
+
+	static ResultSummary runForSummary(CypherVersion cypherVersion, SimpleQueryRunner runner, String statement) {
 
 		var finalStatement = statement;
 		if (cypherVersion != CypherVersion.DATABASE_DEFAULT) {
@@ -420,7 +416,7 @@ final class DefaultCypherResource implements CypherResource {
 							c.indexesAdded(), c.indexesRemoved(), c.constraintsAdded(), c.constraintsRemoved() });
 		}
 
-		return Counters.of(c);
+		return resultSummary;
 	}
 
 	@Override

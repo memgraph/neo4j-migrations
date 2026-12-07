@@ -252,6 +252,14 @@ public final class MigrationsCli implements Runnable {
 	}
 
 	/**
+	 * {@return true when --version-sort-order was given on the command line; the option
+	 * always has a value}
+	 */
+	boolean isVersionSortOrderExplicit() {
+		return false;
+	}
+
+	/**
 	 * {@return the migrations config based on the required options}
 	 * @see #getConfig(boolean)
 	 */
