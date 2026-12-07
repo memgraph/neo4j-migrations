@@ -416,7 +416,6 @@ class MemgraphSchemaScriptTests {
 
 		assertThat(thrown).hasCause(exists).hasMessage("""
 				Migration 001, statement 2: Trigger with the same name already exists.
-				Revert: nothing to drop.
 				Committed, not reverted: statement 1.
 				No history entry was written for 001.""");
 	}
@@ -542,6 +541,63 @@ class MemgraphSchemaScriptTests {
 				No history entry was written for 001.""");
 	}
 
+	// Another session drops Other(z) after the snapshot that follows CREATE E, before the
+	// script's own DROP: the 3rd SHOW INDEX INFO is the one before the DROP.
+	@Test
+	void foreignDropBeforeAnOwnDropIsAnotherSessions() {
+		Fake fake = failingOnDup();
+		fake.indexes.add(INDEX_DP);
+		fake.indexes.add(INDEX_OTHER);
+		fake.ddl("CREATE INDEX ON :E(p)", f -> f.indexes.add(INDEX_EP));
+		fake.atShow(3, f -> f.indexes.remove(INDEX_OTHER));
+
+		Throwable thrown = fake.execute("CREATE INDEX ON :E(p)", "DROP INDEX ON :D(p)", DUP);
+
+		assertThat(thrown).hasMessage("""
+				Migration 001, statement 3: Unable to create unique constraint :Dup(u)
+				Revert: dropped index :E(p).
+				Dropped by the migration, not restored: index :D(p).
+				Dropped by another session during the migration, not restored: index :Other(z).
+				No history entry was written for 001.""");
+	}
+
+	@Test
+	void foreignDropOfACreatedObjectBeforeAnOwnDropIsNamed() {
+		Fake fake = failingOnDup();
+		fake.indexes.add(INDEX_EP);
+		fake.ddl("CREATE INDEX ON :D(p)", f -> f.indexes.add(INDEX_DP));
+		fake.atShow(3, f -> f.indexes.remove(INDEX_DP));
+
+		Throwable thrown = fake.execute("CREATE INDEX ON :D(p)", "DROP INDEX ON :E(p)", DUP);
+
+		assertThat(thrown).hasMessage("""
+				Migration 001, statement 3: Unable to create unique constraint :Dup(u)
+				Revert: nothing to drop.
+				Dropped by the migration, not restored: index :E(p).
+				Dropped by another session during the migration, not restored: index :D(p).
+				No history entry was written for 001.""");
+	}
+
+	@Test
+	void schemaNotReadAfterAReadSaysNothingAboutCreatedObjects() {
+		Fake fake = new Fake();
+		fake.ddl("CREATE INDEX ON :D(p)", f -> f.indexes.add(INDEX_DP));
+		ClientException boom = new ClientException("Memgraph.ClientError.MemgraphError.MemgraphError", "boom");
+		fake.read("MATCH (n) RETURN count(n)", f -> {
+			f.showFails = true;
+			throw boom;
+		});
+
+		Throwable thrown = fake.execute("CREATE INDEX ON :D(p)", "MATCH (n) RETURN count(n)");
+
+		assertThat(thrown).hasCause(boom).hasMessage("""
+				Migration 001, statement 2: boom
+				Revert: dropped index :D(p).
+				Schema not read after statement 2 (connection lost): the lines above reflect the schema before it.
+				Drops not confirmed: the schema could not be read after the revert (connection lost).
+				No history entry was written for 001.""");
+	}
+
 	private static TransientException noStorageAccess() {
 		return new TransientException("Memgraph.TransientError.MemgraphError.MemgraphError", NO_STORAGE_ACCESS);
 	}
@@ -572,6 +628,14 @@ class MemgraphSchemaScriptTests {
 		private List<Notification> notifications = new ArrayList<>();
 
 		boolean showFails;
+
+		private final Map<Integer, Action> atShow = new HashMap<>();
+
+		private int showIndexCalls;
+
+		void atShow(int call, Action action) {
+			this.atShow.put(call, action);
+		}
 
 		void ddl(String statement, Action action) {
 			this.ddl.put(statement, action);
@@ -623,6 +687,10 @@ class MemgraphSchemaScriptTests {
 				throw new ServiceUnavailableException("connection lost");
 			}
 			if (query.equals("SHOW INDEX INFO")) {
+				Action foreign = this.atShow.get(++this.showIndexCalls);
+				if (foreign != null) {
+					foreign.apply(this);
+				}
 				return rows(this.indexes);
 			}
 			if (query.equals("SHOW CONSTRAINT INFO")) {

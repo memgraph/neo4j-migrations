@@ -126,7 +126,9 @@ class MemgraphStatementsTests {
 		assertThat(MemgraphStatements.mixesSchemaAndData(callback, 2))
 			.startsWith("Callback afterMigrate.cypher mixes schema statements and data writes (statement 2).");
 		assertThat(MemgraphStatements.alreadyExists(callback, 1, INDEX_EXISTS)).isEqualTo(
-				"Callback afterMigrate.cypher, statement 1: Index on label A on properties p already exists and the statement has no IF NOT EXISTS. It may be left over from an interrupted run of afterMigrate.cypher (tool killed, or history write failed); drop every index and constraint of callback afterMigrate.cypher that already exists, then run migrate again.");
+				"Callback afterMigrate.cypher, statement 1: Index on label A on properties p already exists and the statement has no IF NOT EXISTS. A callback runs on every migrate: add IF NOT EXISTS to statement 1.");
+		assertThat(MemgraphStatements.memgraphOnly(callback, 2)).isEqualTo(
+				"Callback afterMigrate.cypher, statement 2: Memgraph runs this statement only on its own, not in a callback with schema statements. Move it to a callback of its own.");
 		assertThat(MemgraphStatements.revertReport(callback, "Callback afterMigrate.cypher, statement 2: boom", revert(List.of("index :A(p)"), List.of(), List.of(), List.of())))
 			.isEqualTo("""
 					Callback afterMigrate.cypher, statement 2: boom
