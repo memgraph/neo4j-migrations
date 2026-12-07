@@ -76,7 +76,8 @@ public abstract non-sealed class AbstractCypherBasedMigration implements Migrati
 
 	@Override
 	public final void apply(MigrationContext context) throws MigrationsException {
-		DefaultCypherResource.executeIn(this.cypherResource, context, UnaryOperator.identity());
+		DefaultCypherResource.executeIn(this.cypherResource, context, UnaryOperator.identity(),
+				getVersion().getValue());
 	}
 
 	@Override

@@ -198,8 +198,16 @@ final class DefaultCypherResource implements CypherResource {
 		return Optional.empty();
 	}
 
+	/**
+	 * Runs the statements of a script or callback.
+	 * @param cypherResource the statements
+	 * @param context the migration context
+	 * @param sessionCustomizer session settings
+	 * @param version the migration version (or the callback's identifier) for error
+	 * messages
+	 */
 	static void executeIn(CypherResource cypherResource, MigrationContext context,
-			UnaryOperator<SessionConfig.Builder> sessionCustomizer) {
+			UnaryOperator<SessionConfig.Builder> sessionCustomizer, String version) {
 
 		List<String> executableStatements = cypherResource.getExecutableStatements();
 		Map<String, String> placeholders = context.getConfig().getPlaceholders();
@@ -230,7 +238,11 @@ final class DefaultCypherResource implements CypherResource {
 					.map(TransactionConfig.builder()::withTimeout)
 					.orElse(TransactionConfig.builder().withDefaultTimeout())
 					.build();
-				if (transactionMode == MigrationsConfig.TransactionMode.PER_STATEMENT
+				if (memgraph && transactionMode == MigrationsConfig.TransactionMode.PER_MIGRATION) {
+					numberOfStatements = executeOnMemgraph(version, session, transactionConfig,
+							context.getConfig().getCypherVersion(), statementsForDatabase);
+				}
+				else if (transactionMode == MigrationsConfig.TransactionMode.PER_STATEMENT
 						|| !statementsNeedingImplicitTransactions.isEmpty()) {
 
 					LOGGER.log(Level.FINE, "Executing statements contained in script \"{0}\" in separate transactions",
@@ -245,27 +257,14 @@ final class DefaultCypherResource implements CypherResource {
 					LOGGER.log(Level.FINE, "Executing statements in script \"{0}\" in one transaction",
 							cypherResource.getIdentifier());
 					Counters c = Counters.empty();
-					try {
-						numberOfStatements = session.executeWrite(t -> {
-							int cnt = 0;
-							for (String statement : statementsForDatabase) {
-								c.add(run(context.getConfig().getCypherVersion(), t, statement));
-								++cnt;
-							}
-							return cnt;
-						}, transactionConfig);
-					}
-					catch (Neo4jException ex) {
-						if (!(memgraph && HBD.isMemgraphAutoCommitOnly(ex))) {
-							throw ex;
+					numberOfStatements = session.executeWrite(t -> {
+						int cnt = 0;
+						for (String statement : statementsForDatabase) {
+							c.add(run(context.getConfig().getCypherVersion(), t, statement));
+							++cnt;
 						}
-						// Memgraph refused a statement before running it and rolled back the
-						// transaction: rerun the script one statement at a time.
-						LOGGER.log(Level.FINE, "Executing statements contained in script \"{0}\" in separate transactions",
-								cypherResource.getIdentifier());
-						numberOfStatements = executeInSeparateTransactions(session, transactionConfig,
-								context.getConfig().getCypherVersion(), statementsForDatabase, Set.of(), true);
-					}
+						return cnt;
+					}, transactionConfig);
 					HBD.vladimirAndEstragonMayWait(session, c);
 				}
 				else {
@@ -275,6 +274,99 @@ final class DefaultCypherResource implements CypherResource {
 				LOGGER.log(Level.FINE, "Executed {0} statements", numberOfStatements);
 			}
 		});
+	}
+
+	/**
+	 * Memgraph, PER_MIGRATION. Phase 1 routes: a batched statement keeps the upstream
+	 * per-statement path; a script without schema statements runs in one transaction,
+	 * and if Memgraph refuses a statement there (rolled back before it ran), the whole
+	 * script restarts in phase 2. Phase 2 runs schema statements in auto-commit and every
+	 * other statement in a read transaction, so a data write is refused before it runs.
+	 */
+	private static int executeOnMemgraph(String version, Session session, TransactionConfig transactionConfig,
+			CypherVersion cypherVersion, List<String> statements) {
+
+		if (statements.stream().anyMatch(MemgraphStatements::isBatched)) {
+			Set<String> implicit = statements.stream()
+				.filter(s -> MemgraphStatements.isBatched(s) || MemgraphStatements.isSchema(s))
+				.collect(Collectors.toSet());
+			return executeInSeparateTransactions(session, transactionConfig, cypherVersion, statements, implicit,
+					true);
+		}
+		if (statements.stream().noneMatch(MemgraphStatements::isSchema)) {
+			try {
+				Counters c = Counters.empty();
+				int cnt = session.executeWrite(t -> {
+					statements.forEach(statement -> c.add(run(cypherVersion, t, statement)));
+					return statements.size();
+				}, transactionConfig);
+				HBD.vladimirAndEstragonMayWait(session, c);
+				return cnt;
+			}
+			catch (Neo4jException ex) {
+				if (!HBD.isMemgraphAutoCommitOnly(ex)) {
+					throw ex;
+				}
+				LOGGER.log(Level.FINE, "Memgraph refused a statement in one transaction, restarting: {0}",
+						ex.getMessage());
+			}
+		}
+		return executeSchemaScript(version, session, transactionConfig, cypherVersion, statements);
+	}
+
+	private static int executeSchemaScript(String version, Session session, TransactionConfig transactionConfig,
+			CypherVersion cypherVersion, List<String> statements) {
+
+		boolean hasSchema = statements.stream().anyMatch(MemgraphStatements::isSchema);
+		// Leading statements Memgraph runs only on their own (trigger, enum, TTL, ...);
+		// allowed only when the whole script consists of them.
+		List<Integer> memgraphOnly = new ArrayList<>();
+		for (int i = 0; i < statements.size(); ++i) {
+			String statement = statements.get(i);
+			int number = i + 1;
+			if (MemgraphStatements.isSchema(statement)) {
+				runSchemaStatement(version, number, session, cypherVersion, statement);
+				continue;
+			}
+			try {
+				session.executeRead(t -> run(cypherVersion, t, statement), transactionConfig);
+			}
+			catch (Neo4jException ex) {
+				boolean schemaRejection = MemgraphStatements.isSchemaRejection(ex);
+				boolean memgraphOnlyRejection = HBD.isMemgraphAutoCommitOnly(ex) && !schemaRejection;
+				if (memgraphOnlyRejection && !hasSchema && memgraphOnly.size() == i) {
+					memgraphOnly.add(number);
+					continue;
+				}
+				if (!memgraphOnly.isEmpty()) {
+					throw new MigrationsException(MemgraphStatements.memgraphOnly(version, memgraphOnly.get(0)), ex);
+				}
+				if (schemaRejection) {
+					hasSchema = true;
+					runSchemaStatement(version, number, session, cypherVersion, statement);
+					continue;
+				}
+				if (memgraphOnlyRejection) {
+					throw new MigrationsException(MemgraphStatements.memgraphOnly(version, number), ex);
+				}
+				if (MemgraphStatements.isReadModeRefusal(ex)) {
+					throw new MigrationsException(MemgraphStatements.mixesSchemaAndData(version, number), ex);
+				}
+				throw ex;
+			}
+			if (!memgraphOnly.isEmpty()) {
+				throw new MigrationsException(MemgraphStatements.memgraphOnly(version, memgraphOnly.get(0)));
+			}
+		}
+		for (int number : memgraphOnly) {
+			HBD.retryOnMemgraphStorageAccess(() -> run(cypherVersion, session, statements.get(number - 1)));
+		}
+		return statements.size();
+	}
+
+	private static void runSchemaStatement(String version, int number, Session session, CypherVersion cypherVersion,
+			String statement) {
+		HBD.retryOnMemgraphStorageAccess(() -> runForSummary(cypherVersion, session, statement));
 	}
 
 	private static int executeInSeparateTransactions(Session session, TransactionConfig transactionConfig,
