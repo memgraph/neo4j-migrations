@@ -4,5 +4,3 @@
 -- repair: The migration chain in the default database has been repaired: 0 nodes and 1 relationships have been deleted, 1 nodes and 2 relationships have been recreated. 
 -- validate: All resolved migrations have been applied to the default database. 
 -- clean all: Deleted chain <default> (6 nodes and 5 relationships in total) and 3 constraints from the default database. 
--- migrate: Invoked beforeMigrate callback. Could not invoke afterMigrate callback. 	Neo.ClientError.Transaction.ForbiddenDueToTransactionType: Tried to execute Write query after executing Schema modification 
--- migrate: Invoked beforeMigrate callback. Could not invoke afterMigrate callback. 	Neo.ClientError.Procedure.ProcedureNotFound: There is no procedure with the name `no.such_proc` registered for this database instance. Please ensure you've spelled the procedure name correctly and that the procedure is properly

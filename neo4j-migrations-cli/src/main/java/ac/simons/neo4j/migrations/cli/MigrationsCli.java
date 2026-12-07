@@ -252,24 +252,11 @@ public final class MigrationsCli implements Runnable {
 	}
 
 	/**
-	 * {@return true when --version-sort-order was given on the command line or in the
-	 * properties file; the option always has a value}
+	 * {@return true when --version-sort-order was given on the command line; the option
+	 * always has a value}
 	 */
 	boolean isVersionSortOrderExplicit() {
-		String option = "--version-sort-order";
-		if (this.commandSpec.commandLine().getParseResult().hasMatchedOption(option)) {
-			return true;
-		}
-		CommandLine.IDefaultValueProvider provider = this.commandSpec.defaultValueProvider();
-		if (provider == null) {
-			return false;
-		}
-		try {
-			return provider.defaultValue(this.commandSpec.findOption(option)) != null;
-		}
-		catch (Exception ex) {
-			return false;
-		}
+		return this.commandSpec.commandLine().getParseResult().hasMatchedOption("--version-sort-order");
 	}
 
 	/**
