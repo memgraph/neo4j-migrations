@@ -1,0 +1,13 @@
+ablations:
+- why: ran in semantic order
+  set:
+    exit: 0
+    history: [['1', true, 0], ['2', true, 0], ['10', true, 0]]
+  data_set:
+    VO: {count: 2, props: ['{"v": 1}', '{"after2": true, "v": 2}']}
+- why: ran in string order
+  set:
+    exit: 0
+    history: [['1', true, 0], ['10', true, 0], ['2', true, 0]]
+  data_set:
+    VO: {count: 2, props: ['{"v": 1}', '{"v": 2}']}

@@ -1,0 +1,4 @@
+note: unpadded versions sort differently by string and by semantic order; no explicit --version-sort-order
+steps:
+- cmd:
+  - migrate

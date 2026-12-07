@@ -1,0 +1,7 @@
+note: unpadded versions with an explicit --version-sort-order SEMANTIC; migrate runs
+steps:
+- args:
+  - --version-sort-order
+  - SEMANTIC
+  cmd:
+  - migrate

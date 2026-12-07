@@ -1,0 +1,10 @@
+ablations:
+- why: both applied
+  set:
+    exit: 0
+    history: [['001', true, 0]]
+  schema_add: [[index, MO, [p]], [trigger, mo_trigger, []]]
+- why: index left
+  schema_add: [[index, MO, [p]]]
+- why: trigger left
+  schema_add: [[trigger, mo_trigger, []]]

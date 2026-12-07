@@ -1,0 +1,4 @@
+note: padded versions sort the same both ways; migrate runs
+steps:
+- cmd:
+  - migrate

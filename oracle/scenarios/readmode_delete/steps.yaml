@@ -1,0 +1,6 @@
+note: DELETE (read-write query) before DDL in one script; refused, nothing applied
+steps:
+- setup:
+  - 'CREATE (:RD {i: 1}), (:RD {i: 2})'
+  cmd:
+  - migrate

@@ -1,0 +1,4 @@
+note: DDL, then a trigger (Memgraph-only); refused with D4, the index is reverted
+steps:
+- cmd:
+  - migrate

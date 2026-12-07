@@ -1,0 +1,11 @@
+ablations:
+- why: both applied
+  set:
+    exit: 0
+    history: [['001', true, 0]]
+  schema_add: [[index, RM, [p]]]
+  data_set:
+    RM: {count: 1, props: ['{"k": 1, "v": 1}']}
+- why: data kept
+  data_set:
+    RM: {count: 1, props: ['{"k": 1, "v": 1}']}

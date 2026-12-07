@@ -1,0 +1,6 @@
+note: SET (read-write query) before DDL in one script; refused, nothing applied
+steps:
+- setup:
+  - 'CREATE (:R {x: 0})'
+  cmd:
+  - migrate

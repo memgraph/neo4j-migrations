@@ -1,14 +1,23 @@
 # Scenarios that must be red, each with the lanes that turn it green (gate G, plan §8).
 # compare.py --done <lanes>: a scenario is expected red while any of its lanes is not done.
+# B, C, neo4j_form_duplicate, block_comment_ddl, memgraph_only_in_ddl_script need s3: their DDL
+# commits before the refused statement, and only revert removes it.
 # m1 = Memgraph IS NODE KEY build; s2 = routing and rules; s3 = per-statement revert and leftovers.
 # Delete a lane from an entry when its slice lands; delete the entry when it is empty.
 red_until:
   A2: [s3]
-  B: [s2]
-  C: [s2]
+  B: [s2, s3]
+  C: [s2, s3]
   B_trigger: [s2]
-  neo4j_form_duplicate: [s2]
-  block_comment_ddl: [s2]
+  neo4j_form_duplicate: [s2, s3]
+  block_comment_ddl: [s2, s3]
+  readmode_set: [s2]
+  readmode_merge: [s2]
+  readmode_delete: [s2]
+  version_order_differs: [s2]
+  memgraph_only_first: [s2]
+  memgraph_only_in_ddl_script: [s2, s3]
+  neo4j_form_duplicate_later: [s2]
   revert_index_single_named: [s3]
   revert_index_single_unnamed: [s3]
   revert_index_composite_named: [s3]

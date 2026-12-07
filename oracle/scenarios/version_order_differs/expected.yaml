@@ -1,0 +1,7 @@
+divergence: 'the fork refuses migrate when string and semantic order differ and the order is not explicit (D31)'
+steps:
+- exit: 1
+  history: []
+  schema_normalized: []
+  data: {}
+  lock: 0
