@@ -15,6 +15,8 @@
  */
 package ac.simons.neo4j.migrations.core;
 
+import java.util.List;
+
 import ac.simons.neo4j.migrations.core.MemgraphStatements.Duplicate;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -185,6 +187,63 @@ class MemgraphStatementsTests {
 	void memgraphOnlyText() {
 		assertThat(MemgraphStatements.memgraphOnly("001", 2)).isEqualTo(
 				"Migration 001, statement 2: Memgraph runs this statement only on its own, not in a migration with schema statements. Move it to a migration of its own.");
+	}
+
+	@Test
+	void leftoversText() {
+		assertThat(MemgraphStatements.leftovers(List.of("label index :O", "data_type constraint :A(t) INTEGER")))
+			.isEqualTo("Not reverted (Memgraph cannot undo it): label index :O, data_type constraint :A(t) INTEGER.");
+	}
+
+	@Test
+	void causeLineKeepsForkMessages() {
+		assertThat(MemgraphStatements.causeLine("001", 2,
+				new MigrationsException(MemgraphStatements.mixesSchemaAndData("001", 2))))
+			.isEqualTo(MemgraphStatements.mixesSchemaAndData("001", 2));
+	}
+
+	@Test
+	void causeLineNamesStatementOfDatabaseErrors() {
+		assertThat(MemgraphStatements.causeLine("001", 2, new ClientException(MEMGRAPH_CODE, "boom")))
+			.isEqualTo("Migration 001, statement 2: boom");
+	}
+
+	@Test
+	void revertReportFullRevert() {
+		assertThat(MemgraphStatements.revertReport("001", "Migration 001, statement 2: boom", List.of("index :A(p)"),
+				List.of(), List.of(), List.of()))
+			.isEqualTo("""
+					Migration 001, statement 2: boom
+					Revert: dropped index :A(p).
+					No history entry was written for 001.""");
+	}
+
+	@Test
+	void revertReportAllSections() {
+		assertThat(MemgraphStatements.revertReport("001", "Migration 001, statement 3: boom",
+				List.of("unique constraint :K(a)", "index :R(p)"),
+				List.of(new MemgraphStatements.FailedDrop("DROP CONSTRAINT ON (n:K) ASSERT EXISTS (n.b)",
+						"Cannot get read-only access to the storage. Try stopping other parallel queries.")),
+				List.of("label index :O"), List.of("index :Other(z)")))
+			.isEqualTo("""
+					Migration 001, statement 3: boom
+					Revert: dropped unique constraint :K(a), index :R(p).
+					Revert incomplete. Drop these by hand before the next migrate:
+					  DROP CONSTRAINT ON (n:K) ASSERT EXISTS (n.b);  (DROP failed: Cannot get read-only access to the storage. Try stopping other parallel queries.)
+					Not reverted (Memgraph cannot undo it): label index :O.
+					Dropped by another session during the migration, not restored: index :Other(z).
+					No history entry was written for 001.""");
+	}
+
+	@Test
+	void revertReportNothingDropped() {
+		assertThat(MemgraphStatements.revertReport("001", "Migration 001, statement 2: boom", List.of(), List.of(),
+				List.of(), List.of("index :Other(z)")))
+			.isEqualTo("""
+					Migration 001, statement 2: boom
+					Revert: nothing to drop.
+					Dropped by another session during the migration, not restored: index :Other(z).
+					No history entry was written for 001.""");
 	}
 
 }

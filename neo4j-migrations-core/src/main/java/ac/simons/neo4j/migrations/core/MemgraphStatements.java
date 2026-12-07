@@ -15,6 +15,7 @@
  */
 package ac.simons.neo4j.migrations.core;
 
+import java.util.List;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -173,6 +174,65 @@ final class MemgraphStatements {
 		return String.format(
 				"Migration %s, statement %d: Memgraph runs this statement only on its own, not in a migration with schema statements. Move it to a migration of its own.",
 				version, statement);
+	}
+
+	/**
+	 * The first line of a revert report: the fork's own message, or the database error
+	 * with the version and statement number.
+	 * @param version the migration version
+	 * @param statement the number of the failed statement
+	 * @param cause the exception that stopped the script
+	 * @return the cause line
+	 */
+	static String causeLine(String version, int statement, Exception cause) {
+		if (cause instanceof MigrationsException) {
+			return String.valueOf(cause.getMessage());
+		}
+		return String.format("Migration %s, statement %d: %s", version, statement, cause.getMessage());
+	}
+
+	static String leftovers(List<String> objects) {
+		return "Not reverted (Memgraph cannot undo it): " + String.join(", ", objects) + ".";
+	}
+
+	/**
+	 * The error of a failed script after the revert (D20). Empty sections are left out.
+	 * @param version the migration version
+	 * @param causeLine see {@link #causeLine}
+	 * @param dropped the objects the revert dropped, in drop order
+	 * @param failedDrops the DROP statements that failed, each with the driver message
+	 * @param leftovers objects of kinds the revert cannot drop
+	 * @param foreignDrops objects another session dropped during the script
+	 * @return the message
+	 */
+	static String revertReport(String version, String causeLine, List<String> dropped, List<FailedDrop> failedDrops,
+			List<String> leftovers, List<String> foreignDrops) {
+		StringBuilder sb = new StringBuilder(causeLine).append('\n');
+		sb.append(dropped.isEmpty() ? "Revert: nothing to drop." : "Revert: dropped " + String.join(", ", dropped) + ".")
+			.append('\n');
+		if (!failedDrops.isEmpty()) {
+			sb.append("Revert incomplete. Drop these by hand before the next migrate:\n");
+			failedDrops.forEach(
+					f -> sb.append("  ").append(f.statement()).append(";  (DROP failed: ").append(f.reason()).append(")\n"));
+		}
+		if (!leftovers.isEmpty()) {
+			sb.append(leftovers(leftovers)).append('\n');
+		}
+		if (!foreignDrops.isEmpty()) {
+			sb.append("Dropped by another session during the migration, not restored: ")
+				.append(String.join(", ", foreignDrops))
+				.append(".\n");
+		}
+		return sb.append("No history entry was written for ").append(version).append('.').toString();
+	}
+
+	/**
+	 * A revert DROP that failed.
+	 *
+	 * @param statement the DROP statement
+	 * @param reason the driver message
+	 */
+	record FailedDrop(String statement, String reason) {
 	}
 
 }
