@@ -1,0 +1,4 @@
+note: 'a migration drops and re-creates an index of an earlier migration, then fails: the index stays'
+steps:
+- cmd:
+  - migrate

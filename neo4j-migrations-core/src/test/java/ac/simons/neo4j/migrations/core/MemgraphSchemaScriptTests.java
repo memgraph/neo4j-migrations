@@ -33,6 +33,7 @@ import org.neo4j.driver.TransactionCallback;
 import org.neo4j.driver.TransactionConfig;
 import org.neo4j.driver.TransactionContext;
 import org.neo4j.driver.exceptions.ClientException;
+import org.neo4j.driver.exceptions.ServiceUnavailableException;
 import org.neo4j.driver.exceptions.TransientException;
 import org.neo4j.driver.summary.Notification;
 import org.neo4j.driver.summary.ResultSummary;
@@ -275,6 +276,164 @@ class MemgraphSchemaScriptTests {
 		assertThat(fake.execute("CREATE CONSTRAINT FOR (n:Dup) REQUIRE n.u IS UNIQUE")).isSameAs(VIOLATION);
 	}
 
+	private static final String DUP = "CREATE CONSTRAINT FOR (n:Dup) REQUIRE n.u IS UNIQUE";
+
+	private static final String TRIGGER_1 = "CREATE TRIGGER t1 ON () CREATE BEFORE COMMIT EXECUTE RETURN 1";
+
+	private static final String TRIGGER_2 = "CREATE TRIGGER t2 ON () CREATE BEFORE COMMIT EXECUTE RETURN 1";
+
+	private static final ClientException TRIGGER_REJECTED = new ClientException(
+			"Memgraph.ClientError.MemgraphError.MemgraphError",
+			"Managing triggers is not allowed in multicommand transactions.");
+
+	private static Fake failingOnDup() {
+		Fake fake = new Fake();
+		fake.ddl(DUP, f -> {
+			throw VIOLATION;
+		});
+		return fake;
+	}
+
+	@Test
+	void dropThenCreateOfAnExistingObjectKeepsIt() {
+		Fake fake = failingOnDup();
+		fake.indexes.add(INDEX_DP);
+		fake.ddl("CREATE INDEX ON :D(p)", f -> f.indexes.add(INDEX_DP));
+		fake.ddl("CREATE INDEX ON :E(p)", f -> f.indexes.add(INDEX_EP));
+
+		Throwable thrown = fake.execute("DROP INDEX ON :D(p)", "CREATE INDEX ON :D(p)", "CREATE INDEX ON :E(p)", DUP);
+
+		assertThat(fake.sent).filteredOn("DROP INDEX ON :D(p)"::equals).hasSize(1);
+		assertThat(fake.indexes).containsExactly(INDEX_DP);
+		assertThat(thrown).hasMessage("""
+				Migration 001, statement 4: Unable to create unique constraint :Dup(u)
+				Revert: dropped index :E(p).
+				No history entry was written for 001.""");
+	}
+
+	@Test
+	void ownDropOfAnExistingObjectIsReportedAsTheMigrations() {
+		Fake fake = failingOnDup();
+		fake.indexes.add(INDEX_DP);
+		fake.ddl("CREATE INDEX ON :E(p)", f -> f.indexes.add(INDEX_EP));
+
+		Throwable thrown = fake.execute("DROP INDEX ON :D(p)", "CREATE INDEX ON :E(p)", DUP);
+
+		assertThat(fake.indexes).isEmpty();
+		assertThat(thrown).hasMessage("""
+				Migration 001, statement 3: Unable to create unique constraint :Dup(u)
+				Revert: dropped index :E(p).
+				Dropped by the migration, not restored: index :D(p).
+				No history entry was written for 001.""");
+	}
+
+	@Test
+	void createThenDropIsNotReported() {
+		Fake fake = failingOnDup();
+		fake.ddl("CREATE INDEX ON :D(p)", f -> f.indexes.add(INDEX_DP));
+		fake.ddl("CREATE INDEX ON :E(p)", f -> f.indexes.add(INDEX_EP));
+
+		Throwable thrown = fake.execute("CREATE INDEX ON :D(p)", "DROP INDEX ON :D(p)", "CREATE INDEX ON :E(p)", DUP);
+
+		assertThat(fake.sent).filteredOn("DROP INDEX ON :D(p)"::equals).hasSize(1);
+		assertThat(thrown).hasMessage("""
+				Migration 001, statement 4: Unable to create unique constraint :Dup(u)
+				Revert: dropped index :E(p).
+				No history entry was written for 001.""");
+	}
+
+	@Test
+	void createDropCreateIsDroppedOnce() {
+		Fake fake = failingOnDup();
+		fake.ddl("CREATE INDEX ON :D(p)", f -> f.indexes.add(INDEX_DP));
+
+		Throwable thrown = fake.execute("CREATE INDEX ON :D(p)", "DROP INDEX ON :D(p)", "CREATE INDEX ON :D(p)", DUP);
+
+		assertThat(fake.sent).filteredOn("DROP INDEX ON :D(p)"::equals).hasSize(2);
+		assertThat(fake.indexes).isEmpty();
+		assertThat(thrown).hasMessage("""
+				Migration 001, statement 4: Unable to create unique constraint :Dup(u)
+				Revert: dropped index :D(p).
+				No history entry was written for 001.""");
+	}
+
+	@Test
+	void dropThatLeavesTheObjectIsIncomplete() {
+		Fake fake = failingOnDup();
+		fake.ddl("CREATE INDEX ON :D(p)", f -> f.indexes.add(INDEX_DP));
+		fake.ddl("DROP INDEX ON :D(p)",
+				f -> f.notify("IndexDoesNotExist", "Index on label D on properties p doesn't exist."));
+
+		Throwable thrown = fake.execute("CREATE INDEX ON :D(p)", DUP);
+
+		assertThat(fake.indexes).containsExactly(INDEX_DP);
+		assertThat(thrown).hasMessage("""
+				Migration 001, statement 2: Unable to create unique constraint :Dup(u)
+				Revert: nothing to drop.
+				Revert incomplete. Drop these by hand before the next migrate:
+				  DROP INDEX ON :D(p);  (DROP failed: still present after the DROP)
+				No history entry was written for 001.""");
+	}
+
+	@Test
+	void revertGoesOnWhenTheEndSnapshotFails() {
+		Fake fake = new Fake();
+		fake.ddl("CREATE INDEX ON :D(p)", f -> f.indexes.add(INDEX_DP));
+		fake.ddl(DUP, f -> {
+			f.showFails = true;
+			throw VIOLATION;
+		});
+
+		Throwable thrown = fake.execute("CREATE INDEX ON :D(p)", DUP);
+
+		assertThat(fake.indexes).isEmpty();
+		assertThat(thrown).hasCause(VIOLATION).hasMessageContaining("Revert: dropped index :D(p).");
+	}
+
+	@Test
+	void memgraphOnlyScriptNamesTheStatementsThatRan() {
+		Fake fake = new Fake();
+		fake.read(TRIGGER_1, f -> {
+			throw TRIGGER_REJECTED;
+		});
+		fake.read(TRIGGER_2, f -> {
+			throw TRIGGER_REJECTED;
+		});
+		fake.ddl(TRIGGER_1, f -> {
+		});
+		ClientException exists = new ClientException("Memgraph.ClientError.MemgraphError.MemgraphError",
+				"Trigger with the same name already exists.");
+		fake.ddl(TRIGGER_2, f -> {
+			throw exists;
+		});
+
+		Throwable thrown = fake.execute(TRIGGER_1, TRIGGER_2);
+
+		assertThat(thrown).hasCause(exists).hasMessage("""
+				Migration 001, statement 2: Trigger with the same name already exists.
+				Revert: nothing to drop.
+				Not reverted (Memgraph cannot undo it): statement 1.
+				No history entry was written for 001.""");
+	}
+
+	@Test
+	void laterErrorIsNotHiddenByTheMemgraphOnlyText() {
+		Fake fake = new Fake();
+		fake.read(TRIGGER_1, f -> {
+			throw TRIGGER_REJECTED;
+		});
+		ClientException parse = new ClientException("Memgraph.ClientError.MemgraphError.MemgraphError",
+				"Error on line 1 position 50. The underlying parsing error is mismatched input 'EXECUT'");
+		fake.read("CREATE TRIGGER t2 ON () CREATE BEFORE COMMIT EXECUT RETURN 1", f -> {
+			throw parse;
+		});
+
+		Throwable thrown = fake.execute(TRIGGER_1, "CREATE TRIGGER t2 ON () CREATE BEFORE COMMIT EXECUT RETURN 1");
+
+		assertThat(thrown).isSameAs(parse);
+		assertThat(fake.sent).noneMatch(q -> q.startsWith("CREATE TRIGGER"));
+	}
+
 	private static TransientException noStorageAccess() {
 		return new TransientException("Memgraph.TransientError.MemgraphError.MemgraphError", NO_STORAGE_ACCESS);
 	}
@@ -303,6 +462,8 @@ class MemgraphSchemaScriptTests {
 		private final Map<String, Action> reads = new HashMap<>();
 
 		private List<Notification> notifications = new ArrayList<>();
+
+		boolean showFails;
 
 		void ddl(String statement, Action action) {
 			this.ddl.put(statement, action);
@@ -350,6 +511,9 @@ class MemgraphSchemaScriptTests {
 
 		private Result autoCommit(String query) {
 			this.sent.add(query);
+			if (this.showFails && query.startsWith("SHOW ")) {
+				throw new ServiceUnavailableException("connection lost");
+			}
 			if (query.equals("SHOW INDEX INFO")) {
 				return rows(this.indexes);
 			}

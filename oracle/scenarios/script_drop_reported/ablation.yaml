@@ -1,0 +1,6 @@
+ablations:
+- why: the migration's own index left
+  schema_add:
+  - - index
+    - B
+    - - q

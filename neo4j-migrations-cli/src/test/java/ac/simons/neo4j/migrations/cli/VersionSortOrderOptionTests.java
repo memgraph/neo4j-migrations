@@ -15,6 +15,8 @@
  */
 package ac.simons.neo4j.migrations.cli;
 
+import java.util.Properties;
+
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
 import picocli.CommandLine;
@@ -37,6 +39,24 @@ class VersionSortOrderOptionTests {
 		CommandLine commandLine = new CommandLine(cli);
 		commandLine.setCaseInsensitiveEnumValuesAllowed(true);
 		commandLine.parseArgs(args.split(" "));
+		assertThat(cli.isVersionSortOrderExplicit()).isEqualTo(explicit);
+	}
+
+	// A value from .migrations.properties is a choice the user made, as on the command line.
+	@ParameterizedTest
+	@CsvSource(delimiter = '|', textBlock = """
+			version-sort-order | SEMANTIC      | true
+			version-sort-order | lexicographic | true
+			transaction-mode   | PER_STATEMENT | false
+			""")
+	void optionFromThePropertiesFile(String key, String value, boolean explicit) {
+		Properties properties = new Properties();
+		properties.setProperty(key, value);
+		MigrationsCli cli = new MigrationsCli();
+		CommandLine commandLine = new CommandLine(cli);
+		commandLine.setCaseInsensitiveEnumValuesAllowed(true);
+		commandLine.getCommandSpec().defaultValueProvider(new CommonEnvVarDefaultProvider(properties));
+		commandLine.parseArgs("migrate");
 		assertThat(cli.isVersionSortOrderExplicit()).isEqualTo(explicit);
 	}
 

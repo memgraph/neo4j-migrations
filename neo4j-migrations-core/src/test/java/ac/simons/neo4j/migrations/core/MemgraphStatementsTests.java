@@ -37,7 +37,8 @@ class MemgraphStatementsTests {
 			"CREATE INDEX IF NOT EXISTS FOR (n:L) ON (n.p)", "create index on :L(p)",
 			"CREATE CONSTRAINT c FOR (n:L) REQUIRE n.u IS UNIQUE", "CREATE CONSTRAINT ON (n:L) ASSERT n.u IS UNIQUE",
 			"DROP INDEX ON :L(p)", "DROP CONSTRAINT ON (n:L) ASSERT EXISTS (n.p)",
-			"// a comment\nCREATE INDEX ON :L(p)", "CREATE TEXT INDEX t ON :L",
+			"// a comment\nCREATE INDEX ON :L(p)", "/* schema */ CREATE INDEX FOR (n:L) ON (n.p)",
+			"/* a\n b */ // c\nCREATE INDEX ON :L(p)", "CREATE TEXT INDEX t ON :L",
 			"CREATE VECTOR INDEX v ON :L(p) WITH CONFIG {'dimension': 2, 'capacity': 10}" })
 	void isSchema(String statement) {
 		assertThat(MemgraphStatements.isSchema(statement)).isTrue();
@@ -46,7 +47,7 @@ class MemgraphStatementsTests {
 	// Each of these is either no schema statement or a classifier miss that Memgraph's
 	// multicommand rejection catches (D29).
 	@ParameterizedTest
-	@ValueSource(strings = { "/* schema */ CREATE INDEX FOR (n:L) ON (n.p)", "DROP ALL INDEXES",
+	@ValueSource(strings = { "/* CREATE INDEX ON :L(p) */ RETURN 1", "DROP ALL INDEXES",
 			"RETURN 'CREATE INDEX ON :L(p)'", "CREATE (:Index {p: 1})",
 			"CREATE TRIGGER t ON () CREATE BEFORE COMMIT EXECUTE RETURN 1", "MATCH (n) RETURN n" })
 	void isNotSchema(String statement) {
@@ -93,6 +94,18 @@ class MemgraphStatementsTests {
 					""")
 	void neo4jFormAndIfNotExists(String statement, boolean neo4jForm, boolean ifNotExists) {
 		assertThat(MemgraphStatements.isNeo4jFormCreate(statement)).isEqualTo(neo4jForm);
+		assertThat(MemgraphStatements.hasIfNotExists(statement)).isEqualTo(ifNotExists);
+	}
+
+	@ParameterizedTest
+	@CsvSource(delimiter = '|', textBlock = """
+			/* the index */ CREATE INDEX FOR (n:A) ON (n.p)                     | false
+			/* a\\nb */ CREATE INDEX IF NOT EXISTS FOR (n:A) ON (n.p)           | true
+			/* a */ // b\\n/* c */ CREATE CONSTRAINT FOR (n:A) REQUIRE n.u IS UNIQUE | false
+			""")
+	void neo4jFormAfterBlockComments(String statement, boolean ifNotExists) {
+		statement = statement.replace("\\n", "\n");
+		assertThat(MemgraphStatements.isNeo4jFormCreate(statement)).isTrue();
 		assertThat(MemgraphStatements.hasIfNotExists(statement)).isEqualTo(ifNotExists);
 	}
 
@@ -160,7 +173,7 @@ class MemgraphStatementsTests {
 	@Test
 	void alreadyExistsText() {
 		assertThat(MemgraphStatements.alreadyExists("001", 2, INDEX_EXISTS)).isEqualTo(
-				"Migration 001, statement 2: Index on label A on properties p already exists and the statement has no IF NOT EXISTS. It may be left over from an interrupted run of 001 (tool killed, or history write failed); drop it, then run migrate again.");
+				"Migration 001, statement 2: Index on label A on properties p already exists and the statement has no IF NOT EXISTS. It may be left over from an interrupted run of 001 (tool killed, or history write failed); drop every index and constraint of migration 001 that already exists, then run migrate again.");
 	}
 
 	@Test
