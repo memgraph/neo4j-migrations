@@ -783,6 +783,16 @@ public final class Migrations {
 	}
 
 	/**
+	 * The error of a callback that failed.
+	 * @param callback the callback and its phase
+	 * @param ex what the callback threw
+	 * @return the error to throw
+	 */
+	static MigrationsException callbackFailure(String callback, Exception ex) {
+		return new MigrationsException("Could not invoke " + callback + ".", ex);
+	}
+
+	/**
 	 * Invokes callbacks.
 	 * @param phase can be {@literal null}, no callback will be involved then
 	 */
@@ -798,7 +808,7 @@ public final class Migrations {
 				callback.on(event);
 			}
 			catch (Exception ex) {
-				throw new MigrationsException("Could not invoke " + toString(callback, phase) + ".", ex);
+				throw callbackFailure(toString(callback, phase), ex);
 			}
 			LOGGER.log(Level.INFO, logMessageSupplier(callback, phase));
 		});

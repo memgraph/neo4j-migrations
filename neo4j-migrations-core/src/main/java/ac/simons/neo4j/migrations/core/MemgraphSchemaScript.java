@@ -127,7 +127,7 @@ final class MemgraphSchemaScript {
 					continue;
 				}
 				if (!memgraphOnly.isEmpty()) {
-					throw new MigrationsException(MemgraphStatements.memgraphOnly(this.version, memgraphOnly.get(0)),
+					throw new MemgraphScriptException(MemgraphStatements.memgraphOnly(this.version, memgraphOnly.get(0)),
 							ex);
 				}
 				if (schemaRejection) {
@@ -136,15 +136,15 @@ final class MemgraphSchemaScript {
 					continue;
 				}
 				if (memgraphOnlyRejection) {
-					throw new MigrationsException(MemgraphStatements.memgraphOnly(this.version, number), ex);
+					throw new MemgraphScriptException(MemgraphStatements.memgraphOnly(this.version, number), ex);
 				}
 				if (MemgraphStatements.isReadModeRefusal(ex)) {
-					throw new MigrationsException(MemgraphStatements.mixesSchemaAndData(this.version, number), ex);
+					throw new MemgraphScriptException(MemgraphStatements.mixesSchemaAndData(this.version, number), ex);
 				}
 				throw ex;
 			}
 			if (!memgraphOnly.isEmpty()) {
-				throw new MigrationsException(MemgraphStatements.memgraphOnly(this.version, memgraphOnly.get(0)));
+				throw new MemgraphScriptException(MemgraphStatements.memgraphOnly(this.version, memgraphOnly.get(0)));
 			}
 		}
 		for (int number : memgraphOnly) {
@@ -177,9 +177,9 @@ final class MemgraphSchemaScript {
 			this.alreadyExists |= duplicate == Duplicate.FAIL || duplicate == Duplicate.WARN
 					|| duplicate == Duplicate.NO_OP;
 			switch (duplicate) {
-				case FAIL -> throw new MigrationsException(MemgraphStatements.alreadyExists(this.version, number, title));
+				case FAIL -> throw new MemgraphScriptException(MemgraphStatements.alreadyExists(this.version, number, title));
 				case ERROR ->
-					throw new MigrationsException(MemgraphStatements.createFailed(this.version, number, title));
+					throw new MemgraphScriptException(MemgraphStatements.createFailed(this.version, number, title));
 				case WARN ->
 					LOGGER.log(Level.WARNING, MemgraphStatements.alreadyExistsWarning(this.version, number, title));
 				case NO_OP, NONE -> {
@@ -256,7 +256,7 @@ final class MemgraphSchemaScript {
 		if (dropped.isEmpty() && failedDrops.isEmpty() && leftovers.isEmpty() && foreign.isEmpty()) {
 			return cause;
 		}
-		return new MigrationsException(
+		return new MemgraphScriptException(
 				MemgraphStatements.revertReport(this.version,
 						MemgraphStatements.causeLine(this.version, this.current, cause), dropped, failedDrops,
 						leftovers, foreign),
