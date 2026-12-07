@@ -207,9 +207,9 @@ final class MemgraphStatements {
 
 	static String alreadyExists(Subject subject, int statement, String title) {
 		if (subject.callback()) {
-			// A callback has no history and runs on every migrate: the object is its own.
+			// A callback has no history and runs every time its phase runs: the object is its own.
 			return String.format(
-					"%s, statement %d: %s already exists and the statement has no IF NOT EXISTS. A callback runs on every migrate: add IF NOT EXISTS to statement %d.",
+					"%s, statement %d: %s already exists and the statement has no IF NOT EXISTS. A callback runs every time its phase runs: add IF NOT EXISTS to statement %d.",
 					subject.heading(), statement, existingObject(title), statement);
 		}
 		return String.format(
