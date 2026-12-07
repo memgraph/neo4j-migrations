@@ -127,8 +127,7 @@ class MemgraphStatementsTests {
 			.startsWith("Callback afterMigrate.cypher mixes schema statements and data writes (statement 2).");
 		assertThat(MemgraphStatements.alreadyExists(callback, 1, INDEX_EXISTS)).isEqualTo(
 				"Callback afterMigrate.cypher, statement 1: Index on label A on properties p already exists and the statement has no IF NOT EXISTS. It may be left over from an interrupted run of afterMigrate.cypher (tool killed, or history write failed); drop every index and constraint of callback afterMigrate.cypher that already exists, then run migrate again.");
-		assertThat(MemgraphStatements.revertReport(callback, "Callback afterMigrate.cypher, statement 2: boom",
-				List.of("index :A(p)"), List.of(), List.of(), List.of()))
+		assertThat(MemgraphStatements.revertReport(callback, "Callback afterMigrate.cypher, statement 2: boom", revert(List.of("index :A(p)"), List.of(), List.of(), List.of())))
 			.isEqualTo("""
 					Callback afterMigrate.cypher, statement 2: boom
 					Revert: dropped index :A(p).""");
@@ -248,8 +247,8 @@ class MemgraphStatementsTests {
 
 	@Test
 	void revertReportFullRevert() {
-		assertThat(MemgraphStatements.revertReport(MIGRATION_001, "Migration 001, statement 2: boom", List.of("index :A(p)"),
-				List.of(), List.of(), List.of()))
+		assertThat(MemgraphStatements.revertReport(MIGRATION_001, "Migration 001, statement 2: boom", revert(List.of("index :A(p)"),
+				List.of(), List.of(), List.of())))
 			.isEqualTo("""
 					Migration 001, statement 2: boom
 					Revert: dropped index :A(p).
@@ -258,11 +257,10 @@ class MemgraphStatementsTests {
 
 	@Test
 	void revertReportAllSections() {
-		assertThat(MemgraphStatements.revertReport(MIGRATION_001, "Migration 001, statement 3: boom",
-				List.of("unique constraint :K(a)", "index :R(p)"),
+		assertThat(MemgraphStatements.revertReport(MIGRATION_001, "Migration 001, statement 3: boom", revert(List.of("unique constraint :K(a)", "index :R(p)"),
 				List.of(new MemgraphStatements.FailedDrop("DROP CONSTRAINT ON (n:K) ASSERT EXISTS (n.b)",
 						"Cannot get read-only access to the storage. Try stopping other parallel queries.")),
-				List.of("label index :O"), List.of("index :Other(z)")))
+				List.of("label index :O"), List.of("index :Other(z)"))))
 			.isEqualTo("""
 					Migration 001, statement 3: boom
 					Revert: dropped unique constraint :K(a), index :R(p).
@@ -275,13 +273,31 @@ class MemgraphStatementsTests {
 
 	@Test
 	void revertReportNothingDropped() {
-		assertThat(MemgraphStatements.revertReport(MIGRATION_001, "Migration 001, statement 2: boom", List.of(), List.of(),
-				List.of(), List.of("index :Other(z)")))
+		assertThat(MemgraphStatements.revertReport(MIGRATION_001, "Migration 001, statement 2: boom", revert(List.of(), List.of(),
+				List.of(), List.of("index :Other(z)"))))
 			.isEqualTo("""
 					Migration 001, statement 2: boom
 					Revert: nothing to drop.
 					Dropped by another session during the migration, not restored: index :Other(z).
 					No history entry was written for 001.""");
+	}
+
+	private static MemgraphStatements.Revert revert(List<String> dropped, List<MemgraphStatements.FailedDrop> failedDrops,
+			List<String> leftovers, List<String> foreignDrops) {
+		return new MemgraphStatements.Revert(dropped, failedDrops, leftovers, List.of(), List.of(), foreignDrops, List.of());
+	}
+
+	@ParameterizedTest
+	@CsvSource(delimiter = '|', textBlock = """
+			DROP INDEX ON :L(p)                                    | true
+			/* c */ DROP TEXT INDEX t                              | true
+			// c\\ndrop constraint on (n:L) assert n.u is unique   | true
+			/* DROP */ CREATE INDEX ON :L(p)                       | false
+			CREATE INDEX ON :L(p)                                  | false
+			MATCH (n) DETACH DELETE n                              | false
+			""")
+	void isDrop(String statement, boolean drop) {
+		assertThat(MemgraphStatements.isDrop(statement.replace("\\n", "\n"))).isEqualTo(drop);
 	}
 
 }

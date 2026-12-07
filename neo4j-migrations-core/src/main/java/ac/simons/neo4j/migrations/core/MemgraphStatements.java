@@ -245,22 +245,6 @@ final class MemgraphStatements {
 	}
 
 	/**
-	 * The error of a failed script after the revert (D20), with the usual sections only.
-	 * @param subject the migration or callback
-	 * @param causeLine see {@link #causeLine}
-	 * @param dropped the objects the revert dropped, in drop order
-	 * @param failedDrops the DROP statements that failed, each with the reason
-	 * @param leftovers objects of kinds the revert cannot drop
-	 * @param foreignDrops objects another session dropped during the script
-	 * @return the message
-	 */
-	static String revertReport(Subject subject, String causeLine, List<String> dropped, List<FailedDrop> failedDrops,
-			List<String> leftovers, List<String> foreignDrops) {
-		return revertReport(subject, causeLine,
-				new Revert(dropped, failedDrops, leftovers, List.of(), List.of(), foreignDrops, List.of()));
-	}
-
-	/**
 	 * The error of a failed script after the revert. Empty sections are left out; a
 	 * callback has no history entry.
 	 * @param subject the migration or callback

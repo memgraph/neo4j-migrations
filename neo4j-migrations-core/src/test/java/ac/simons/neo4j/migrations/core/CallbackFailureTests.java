@@ -24,10 +24,10 @@ class CallbackFailureTests {
 
 	@Test
 	void memgraphScriptErrorIsShownInTheCallbackError() {
-		MemgraphScriptException cause = new MemgraphScriptException("Migration afterMigrate.cypher, statement 2: boom");
+		MemgraphScriptException cause = new MemgraphScriptException("Callback afterMigrate.cypher, statement 2: boom");
 
 		assertThat(Migrations.callbackFailure("afterMigrate callback", cause)).hasCause(cause)
-			.hasMessage("Could not invoke afterMigrate callback.\nMigration afterMigrate.cypher, statement 2: boom");
+			.hasMessage("Could not invoke afterMigrate callback.\nCallback afterMigrate.cypher, statement 2: boom");
 	}
 
 	@Test

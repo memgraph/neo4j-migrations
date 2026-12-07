@@ -203,8 +203,7 @@ final class DefaultCypherResource implements CypherResource {
 	 * @param cypherResource the statements
 	 * @param context the migration context
 	 * @param sessionCustomizer session settings
-	 * @param version the migration version (or the callback's identifier) for error
-	 * messages
+	 * @param subject the migration or callback the script belongs to, for error messages
 	 */
 	static void executeIn(CypherResource cypherResource, MigrationContext context,
 			UnaryOperator<SessionConfig.Builder> sessionCustomizer, MemgraphStatements.Subject subject) {
