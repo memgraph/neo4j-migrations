@@ -387,7 +387,12 @@ class MemgraphSchemaScriptTests {
 		Throwable thrown = fake.execute("CREATE INDEX ON :D(p)", DUP);
 
 		assertThat(fake.indexes).isEmpty();
-		assertThat(thrown).hasCause(VIOLATION).hasMessageContaining("Revert: dropped index :D(p).");
+		assertThat(thrown).hasCause(VIOLATION).hasMessage("""
+				Migration 001, statement 2: Unable to create unique constraint :Dup(u)
+				Revert: dropped index :D(p).
+				Schema not read after statement 2 (connection lost): the lines above reflect the schema before it; objects statement 2 created were not dropped.
+				Drops not confirmed: the schema could not be read after the revert (connection lost).
+				No history entry was written for 001.""");
 	}
 
 	@Test
@@ -412,7 +417,7 @@ class MemgraphSchemaScriptTests {
 		assertThat(thrown).hasCause(exists).hasMessage("""
 				Migration 001, statement 2: Trigger with the same name already exists.
 				Revert: nothing to drop.
-				Not reverted (Memgraph cannot undo it): statement 1.
+				Committed, not reverted: statement 1.
 				No history entry was written for 001.""");
 	}
 
@@ -432,6 +437,109 @@ class MemgraphSchemaScriptTests {
 
 		assertThat(thrown).isSameAs(parse);
 		assertThat(fake.sent).noneMatch(q -> q.startsWith("CREATE TRIGGER"));
+	}
+
+	@Test
+	void foreignDropDuringASchemaStatementIsAnotherSessions() {
+		Fake fake = failingOnDup();
+		fake.indexes.add(INDEX_OTHER);
+		fake.ddl("CREATE INDEX ON :D(p)", f -> f.indexes.add(INDEX_DP));
+		fake.ddl("CREATE INDEX ON :E(p)", f -> {
+			f.indexes.add(INDEX_EP);
+			f.indexes.remove(INDEX_OTHER);
+		});
+
+		Throwable thrown = fake.execute("CREATE INDEX ON :D(p)", "CREATE INDEX ON :E(p)", DUP);
+
+		assertThat(thrown).hasMessage("""
+				Migration 001, statement 3: Unable to create unique constraint :Dup(u)
+				Revert: dropped index :E(p), index :D(p).
+				Dropped by another session during the migration, not restored: index :Other(z).
+				No history entry was written for 001.""");
+	}
+
+	@Test
+	void foreignDropOfACreatedObjectDuringASchemaStatementIsAnotherSessions() {
+		Fake fake = failingOnDup();
+		fake.ddl("CREATE INDEX ON :D(p)", f -> f.indexes.add(INDEX_DP));
+		fake.ddl("CREATE INDEX ON :E(p)", f -> {
+			f.indexes.add(INDEX_EP);
+			f.indexes.remove(INDEX_DP);
+		});
+
+		Throwable thrown = fake.execute("CREATE INDEX ON :D(p)", "CREATE INDEX ON :E(p)", DUP);
+
+		assertThat(thrown).hasMessage("""
+				Migration 001, statement 3: Unable to create unique constraint :Dup(u)
+				Revert: dropped index :E(p).
+				Dropped by another session during the migration, not restored: index :D(p).
+				No history entry was written for 001.""");
+	}
+
+	@Test
+	void foreignDropAfterAnOwnRecreateOfAnExistingObjectIsAnotherSessions() {
+		Fake fake = failingOnDup();
+		fake.indexes.add(INDEX_DP);
+		fake.ddl("CREATE INDEX ON :D(p)", f -> f.indexes.add(INDEX_DP));
+		fake.read("MATCH (n) RETURN count(n)", f -> f.indexes.remove(INDEX_DP));
+
+		Throwable thrown = fake.execute("DROP INDEX ON :D(p)", "CREATE INDEX ON :D(p)", "MATCH (n) RETURN count(n)",
+				DUP);
+
+		assertThat(thrown).hasMessage("""
+				Migration 001, statement 4: Unable to create unique constraint :Dup(u)
+				Revert: nothing to drop.
+				Dropped by another session during the migration, not restored: index :D(p).
+				No history entry was written for 001.""");
+	}
+
+	@Test
+	void foreignDropAfterCreateDropCreateIsAnotherSessions() {
+		Fake fake = failingOnDup();
+		fake.ddl("CREATE INDEX ON :D(p)", f -> f.indexes.add(INDEX_DP));
+		fake.read("MATCH (n) RETURN count(n)", f -> f.indexes.remove(INDEX_DP));
+
+		Throwable thrown = fake.execute("CREATE INDEX ON :D(p)", "DROP INDEX ON :D(p)", "CREATE INDEX ON :D(p)",
+				"MATCH (n) RETURN count(n)", DUP);
+
+		assertThat(thrown).hasMessage("""
+				Migration 001, statement 5: Unable to create unique constraint :Dup(u)
+				Revert: nothing to drop.
+				Dropped by another session during the migration, not restored: index :D(p).
+				No history entry was written for 001.""");
+	}
+
+	@Test
+	void createDropCreateIsDroppedWhenTheEndSnapshotFails() {
+		Fake fake = new Fake();
+		fake.ddl("CREATE INDEX ON :D(p)", f -> f.indexes.add(INDEX_DP));
+		fake.ddl(DUP, f -> {
+			f.showFails = true;
+			throw VIOLATION;
+		});
+
+		Throwable thrown = fake.execute("CREATE INDEX ON :D(p)", "DROP INDEX ON :D(p)", "CREATE INDEX ON :D(p)", DUP);
+
+		assertThat(fake.indexes).isEmpty();
+		assertThat(thrown).hasMessageContaining("Revert: dropped index :D(p).")
+			.hasMessageContaining("Schema not read after statement 4");
+	}
+
+	@Test
+	void ownDropOfAKindWithoutDropRendererIsTheMigrations() {
+		Fake fake = failingOnDup();
+		Map<String, Object> labelIndex = indexRow("label", "O", null);
+		fake.indexes.add(labelIndex);
+		fake.ddl("DROP INDEX ON :O", f -> f.indexes.remove(labelIndex));
+		fake.ddl("CREATE INDEX ON :E(p)", f -> f.indexes.add(INDEX_EP));
+
+		Throwable thrown = fake.execute("DROP INDEX ON :O", "CREATE INDEX ON :E(p)", DUP);
+
+		assertThat(thrown).hasMessage("""
+				Migration 001, statement 3: Unable to create unique constraint :Dup(u)
+				Revert: dropped index :E(p).
+				Dropped by the migration, not restored: label index :O.
+				No history entry was written for 001.""");
 	}
 
 	private static TransientException noStorageAccess() {

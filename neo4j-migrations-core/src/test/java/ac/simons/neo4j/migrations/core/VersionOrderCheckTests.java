@@ -33,7 +33,7 @@ class VersionOrderCheckTests {
 	@Test
 	void unpaddedVersionsConflict() {
 		assertThat(VersionOrderCheck.conflict(versions("1", "2", "10"))).hasValue(
-				"Migrations 2 and 10 run in a different order with --version-sort-order SEMANTIC (2 first, the default of this tool) and LEXICOGRAPHIC (10 first, the default of tool 2.x). Give --version-sort-order explicitly.");
+				"Migrations 2 and 10 run in a different order with --version-sort-order SEMANTIC (2 first, the default of this tool) and LEXICOGRAPHIC (10 first, the default of tool 2.x). Give --version-sort-order explicitly, on the command line or in .migrations.properties.");
 	}
 
 	@Test

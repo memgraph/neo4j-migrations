@@ -49,7 +49,8 @@ class MemgraphStatementsTests {
 	// Each of these is either no schema statement or a classifier miss that Memgraph's
 	// multicommand rejection catches (D29).
 	@ParameterizedTest
-	@ValueSource(strings = { "/* CREATE INDEX ON :L(p) */ RETURN 1", "DROP ALL INDEXES",
+	@ValueSource(strings = { "/* CREATE INDEX ON :L(p) */ RETURN 1",
+			"/* seed */ CREATE (:Doc {t: 'x */ create index on :X(y)'})", "DROP ALL INDEXES",
 			"RETURN 'CREATE INDEX ON :L(p)'", "CREATE (:Index {p: 1})",
 			"CREATE TRIGGER t ON () CREATE BEFORE COMMIT EXECUTE RETURN 1", "MATCH (n) RETURN n" })
 	void isNotSchema(String statement) {
@@ -109,6 +110,28 @@ class MemgraphStatementsTests {
 		statement = statement.replace("\\n", "\n");
 		assertThat(MemgraphStatements.isNeo4jFormCreate(statement)).isTrue();
 		assertThat(MemgraphStatements.hasIfNotExists(statement)).isEqualTo(ifNotExists);
+	}
+
+	@Test
+	void longCommentRunsDoNotOverflowTheStack() {
+		assertThat(MemgraphStatements.isSchema("/* c */\n".repeat(30000) + "RETURN 1")).isFalse();
+		assertThat(MemgraphStatements.isSchema("// c\n".repeat(30000) + "CREATE INDEX ON :A(x)")).isTrue();
+	}
+
+	@Test
+	void callbackTexts() {
+		MemgraphStatements.Subject callback = MemgraphStatements.Subject.callback("afterMigrate.cypher");
+		assertThat(MemgraphStatements.causeLine(callback, 2, new ClientException(MEMGRAPH_CODE, "boom")))
+			.isEqualTo("Callback afterMigrate.cypher, statement 2: boom");
+		assertThat(MemgraphStatements.mixesSchemaAndData(callback, 2))
+			.startsWith("Callback afterMigrate.cypher mixes schema statements and data writes (statement 2).");
+		assertThat(MemgraphStatements.alreadyExists(callback, 1, INDEX_EXISTS)).isEqualTo(
+				"Callback afterMigrate.cypher, statement 1: Index on label A on properties p already exists and the statement has no IF NOT EXISTS. It may be left over from an interrupted run of afterMigrate.cypher (tool killed, or history write failed); drop every index and constraint of callback afterMigrate.cypher that already exists, then run migrate again.");
+		assertThat(MemgraphStatements.revertReport(callback, "Callback afterMigrate.cypher, statement 2: boom",
+				List.of("index :A(p)"), List.of(), List.of(), List.of()))
+			.isEqualTo("""
+					Callback afterMigrate.cypher, statement 2: boom
+					Revert: dropped index :A(p).""");
 	}
 
 	@Test
