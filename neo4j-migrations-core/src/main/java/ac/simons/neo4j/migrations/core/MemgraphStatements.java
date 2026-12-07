@@ -15,6 +15,7 @@
  */
 package ac.simons.neo4j.migrations.core;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.regex.Matcher;
@@ -31,19 +32,27 @@ import org.neo4j.driver.exceptions.Neo4jException;
 final class MemgraphStatements {
 
 	/**
-	 * Index and constraint statements, after leading single line comments. Memgraph runs
-	 * them only in auto-commit transactions; other such statements are caught by
+	 * Leading line and block comments. Atomic and possessive: a block comment ends at its
+	 * first {@code *}{@code /}, and long comment runs do not grow the stack.
+	 */
+	private static final String COMMENTS = "(?:\\s*+(?://[^\\n]*+(?:\\n|$)|/\\*(?>.*?\\*/)))*+";
+
+	/**
+	 * Index and constraint statements, after leading comments. Memgraph runs them only in
+	 * auto-commit transactions; other such statements are caught by
 	 * {@link HBD#isMemgraphAutoCommitOnly}.
 	 */
 	private static final Pattern SCHEMA_PATTERN = Pattern
-		.compile("(?i)^(?:\\s*//[^\\n]*\\n)*\\s*(?:CREATE|DROP)\\s+(?:\\w+\\s+)*?(?:INDEX|CONSTRAINT)\\b");
+		.compile("(?is)^" + COMMENTS + "\\s*(?:CREATE|DROP)\\s+(?:\\w+\\s+)*?(?:INDEX|CONSTRAINT)\\b");
+
+	private static final Pattern DROP_PATTERN = Pattern.compile("(?is)^" + COMMENTS + "\\s*DROP\\b");
 
 	/**
 	 * Neo4j 5 CREATE header: optional name, optional {@code IF NOT EXISTS}, then
 	 * {@code FOR}. Memgraph forms continue with {@code ON} instead.
 	 */
 	private static final Pattern NEO4J_FORM_CREATE_PATTERN = Pattern
-		.compile("(?i)^(?:\\s*//[^\\n]*\\n)*\\s*CREATE\\s+(?:\\w+\\s+)*?(?:INDEX|CONSTRAINT)"
+		.compile("(?is)^" + COMMENTS + "\\s*CREATE\\s+(?:\\w+\\s+)*?(?:INDEX|CONSTRAINT)"
 				+ "(?:\\s+(?:`[^`]*`|\\w+))??(?<ifNotExists>\\s+IF\\s+NOT\\s+EXISTS)?\\s+FOR\\b");
 
 	private static final String MEMGRAPH_CODE_PREFIX = "Memgraph.";
@@ -109,13 +118,28 @@ final class MemgraphStatements {
 		 * {@return the subject at the start of a message}
 		 */
 		String heading() {
-			return "Migration " + this.name;
+			return (this.callback ? "Callback " : "Migration ") + this.name;
+		}
+
+		/**
+		 * {@return the subject inside a sentence}
+		 */
+		String noun() {
+			return (this.callback ? "callback " : "migration ") + this.name;
 		}
 
 	}
 
 	static boolean isSchema(String statement) {
 		return SCHEMA_PATTERN.matcher(statement).find();
+	}
+
+	/**
+	 * {@return true for a DROP statement after leading comments: what vanishes across it
+	 * was dropped by the script}
+	 */
+	static boolean isDrop(String statement) {
+		return DROP_PATTERN.matcher(statement).find();
 	}
 
 	static boolean isBatched(String statement) {
@@ -176,13 +200,13 @@ final class MemgraphStatements {
 
 	static String alreadyExists(Subject subject, int statement, String title) {
 		return String.format(
-				"Migration %s, statement %d: %s already exists and the statement has no IF NOT EXISTS. It may be left over from an interrupted run of %s (tool killed, or history write failed); drop it, then run migrate again.",
-				subject.name(), statement, existingObject(title), subject.name());
+				"%s, statement %d: %s already exists and the statement has no IF NOT EXISTS. It may be left over from an interrupted run of %s (tool killed, or history write failed); drop every index and constraint of %s that already exists, then run migrate again.",
+				subject.heading(), statement, existingObject(title), subject.name(), subject.noun());
 	}
 
 	static String alreadyExistsWarning(Subject subject, int statement, String title) {
-		return String.format("Migration %s, statement %d: %s already exists; Memgraph treats the CREATE as a no-op.",
-				subject.name(), statement, existingObject(title));
+		return String.format("%s, statement %d: %s already exists; Memgraph treats the CREATE as a no-op.",
+				subject.heading(), statement, existingObject(title));
 	}
 
 	static String createFailed(Subject subject, int statement, String title) {
@@ -191,14 +215,14 @@ final class MemgraphStatements {
 
 	static String mixesSchemaAndData(Subject subject, int statement) {
 		return String.format(
-				"Migration %s mixes schema statements and data writes (statement %d). Memgraph cannot revert data writes; split the script, or run it with --transaction-mode PER_STATEMENT (no revert).",
-				subject.name(), statement);
+				"%s mixes schema statements and data writes (statement %d). Memgraph cannot revert data writes; split the script, or run it with --transaction-mode PER_STATEMENT (no revert).",
+				subject.heading(), statement);
 	}
 
 	static String memgraphOnly(Subject subject, int statement) {
 		return String.format(
-				"Migration %s, statement %d: Memgraph runs this statement only on its own, not in a migration with schema statements. Move it to a migration of its own.",
-				subject.name(), statement);
+				"%s, statement %d: Memgraph runs this statement only on its own, not in a migration with schema statements. Move it to a migration of its own.",
+				subject.heading(), statement);
 	}
 
 	/**
@@ -221,34 +245,79 @@ final class MemgraphStatements {
 	}
 
 	/**
-	 * The error of a failed script after the revert (D20). Empty sections are left out.
+	 * The error of a failed script after the revert (D20), with the usual sections only.
 	 * @param subject the migration or callback
 	 * @param causeLine see {@link #causeLine}
 	 * @param dropped the objects the revert dropped, in drop order
-	 * @param failedDrops the DROP statements that failed, each with the driver message
+	 * @param failedDrops the DROP statements that failed, each with the reason
 	 * @param leftovers objects of kinds the revert cannot drop
 	 * @param foreignDrops objects another session dropped during the script
 	 * @return the message
 	 */
 	static String revertReport(Subject subject, String causeLine, List<String> dropped, List<FailedDrop> failedDrops,
 			List<String> leftovers, List<String> foreignDrops) {
-		StringBuilder sb = new StringBuilder(causeLine).append('\n');
-		sb.append(dropped.isEmpty() ? "Revert: nothing to drop." : "Revert: dropped " + String.join(", ", dropped) + ".")
-			.append('\n');
-		if (!failedDrops.isEmpty()) {
-			sb.append("Revert incomplete. Drop these by hand before the next migrate:\n");
-			failedDrops.forEach(
-					f -> sb.append("  ").append(f.statement()).append(";  (DROP failed: ").append(f.reason()).append(")\n"));
+		return revertReport(subject, causeLine,
+				new Revert(dropped, failedDrops, leftovers, List.of(), List.of(), foreignDrops, List.of()));
+	}
+
+	/**
+	 * The error of a failed script after the revert. Empty sections are left out; a
+	 * callback has no history entry.
+	 * @param subject the migration or callback
+	 * @param causeLine see {@link #causeLine}
+	 * @param revert what the revert did and saw
+	 * @return the message
+	 */
+	static String revertReport(Subject subject, String causeLine, Revert revert) {
+		String kind = subject.callback() ? "callback" : "migration";
+		List<String> lines = new ArrayList<>();
+		lines.add(causeLine);
+		lines.add(revert.dropped().isEmpty() ? "Revert: nothing to drop."
+				: "Revert: dropped " + String.join(", ", revert.dropped()) + ".");
+		if (!revert.failedDrops().isEmpty()) {
+			lines.add("Revert incomplete. Drop these by hand before the next migrate:");
+			revert.failedDrops().forEach(f -> lines.add("  " + f.statement() + ";  (DROP failed: " + f.reason() + ")"));
 		}
-		if (!leftovers.isEmpty()) {
-			sb.append(leftovers(leftovers)).append('\n');
+		if (!revert.leftovers().isEmpty()) {
+			lines.add(leftovers(revert.leftovers()));
 		}
-		if (!foreignDrops.isEmpty()) {
-			sb.append("Dropped by another session during the migration, not restored: ")
-				.append(String.join(", ", foreignDrops))
-				.append(".\n");
+		if (!revert.committed().isEmpty()) {
+			lines.add("Committed, not reverted: " + String.join(", ", revert.committed()) + ".");
 		}
-		return sb.append("No history entry was written for ").append(subject.name()).append('.').toString();
+		if (!revert.ownDrops().isEmpty()) {
+			lines.add("Dropped by the " + kind + ", not restored: " + String.join(", ", revert.ownDrops()) + ".");
+		}
+		if (!revert.foreignDrops().isEmpty()) {
+			lines.add("Dropped by another session during the " + kind + ", not restored: "
+					+ String.join(", ", revert.foreignDrops()) + ".");
+		}
+		lines.addAll(revert.notes());
+		if (!subject.callback()) {
+			lines.add("No history entry was written for " + subject.name() + ".");
+		}
+		return String.join("\n", lines);
+	}
+
+	/**
+	 * What a revert did and saw, each list in report order.
+	 *
+	 * @param dropped objects the revert dropped
+	 * @param failedDrops DROP statements that failed or left their object
+	 * @param leftovers objects of kinds the revert cannot drop
+	 * @param committed Memgraph-only statements that ran before the failure
+	 * @param ownDrops objects that existed before the script and that it dropped
+	 * @param foreignDrops objects another session dropped during the script
+	 * @param notes what the revert could not read
+	 */
+	record Revert(List<String> dropped, List<FailedDrop> failedDrops, List<String> leftovers, List<String> committed,
+			List<String> ownDrops, List<String> foreignDrops, List<String> notes) {
+
+		boolean isEmpty() {
+			return this.dropped.isEmpty() && this.failedDrops.isEmpty() && this.leftovers.isEmpty()
+					&& this.committed.isEmpty() && this.ownDrops.isEmpty() && this.foreignDrops.isEmpty()
+					&& this.notes.isEmpty();
+		}
+
 	}
 
 	/**

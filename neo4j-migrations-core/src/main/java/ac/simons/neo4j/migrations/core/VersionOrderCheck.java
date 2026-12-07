@@ -39,7 +39,7 @@ final class VersionOrderCheck {
 			String other = lexicographic.get(i).getValue();
 			if (!first.equals(other)) {
 				return Optional.of(String.format(
-						"Migrations %s and %s run in a different order with --version-sort-order SEMANTIC (%s first, the default of this tool) and LEXICOGRAPHIC (%s first, the default of tool 2.x). Give --version-sort-order explicitly.",
+						"Migrations %s and %s run in a different order with --version-sort-order SEMANTIC (%s first, the default of this tool) and LEXICOGRAPHIC (%s first, the default of tool 2.x). Give --version-sort-order explicitly, on the command line or in .migrations.properties.",
 						first, other, first, other));
 			}
 		}
