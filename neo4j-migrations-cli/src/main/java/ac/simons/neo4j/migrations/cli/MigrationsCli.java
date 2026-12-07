@@ -445,6 +445,10 @@ public final class MigrationsCli implements Runnable {
 			if (OPTION_NAME_MAX_CONNECTION_POOL_SIZE.equals(o.longestName())) {
 				continue;
 			}
+			// A written default would count as the user's choice (isVersionSortOrderExplicit).
+			if ("--version-sort-order".equals(o.longestName()) && !isVersionSortOrderExplicit()) {
+				continue;
+			}
 			List<String> values = o.stringValues();
 			String value = values.isEmpty() ? o.defaultValue() : String.join(",", values);
 			if (value != null) {

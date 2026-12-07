@@ -125,7 +125,14 @@ final class MemgraphStatements {
 		 * {@return the subject inside a sentence}
 		 */
 		String noun() {
-			return (this.callback ? "callback " : "migration ") + this.name;
+			return kind() + " " + this.name;
+		}
+
+		/**
+		 * {@return "migration" or "callback"}
+		 */
+		String kind() {
+			return this.callback ? "callback" : "migration";
 		}
 
 	}
@@ -199,6 +206,12 @@ final class MemgraphStatements {
 	}
 
 	static String alreadyExists(Subject subject, int statement, String title) {
+		if (subject.callback()) {
+			// A callback has no history and runs on every migrate: the object is its own.
+			return String.format(
+					"%s, statement %d: %s already exists and the statement has no IF NOT EXISTS. A callback runs on every migrate: add IF NOT EXISTS to statement %d.",
+					subject.heading(), statement, existingObject(title), statement);
+		}
 		return String.format(
 				"%s, statement %d: %s already exists and the statement has no IF NOT EXISTS. It may be left over from an interrupted run of %s (tool killed, or history write failed); drop every index and constraint of %s that already exists, then run migrate again.",
 				subject.heading(), statement, existingObject(title), subject.name(), subject.noun());
@@ -221,8 +234,8 @@ final class MemgraphStatements {
 
 	static String memgraphOnly(Subject subject, int statement) {
 		return String.format(
-				"%s, statement %d: Memgraph runs this statement only on its own, not in a migration with schema statements. Move it to a migration of its own.",
-				subject.heading(), statement);
+				"%s, statement %d: Memgraph runs this statement only on its own, not in a %s with schema statements. Move it to a %s of its own.",
+				subject.heading(), statement, subject.kind(), subject.kind());
 	}
 
 	/**
@@ -253,11 +266,14 @@ final class MemgraphStatements {
 	 * @return the message
 	 */
 	static String revertReport(Subject subject, String causeLine, Revert revert) {
-		String kind = subject.callback() ? "callback" : "migration";
+		String kind = subject.kind();
 		List<String> lines = new ArrayList<>();
 		lines.add(causeLine);
-		lines.add(revert.dropped().isEmpty() ? "Revert: nothing to drop."
-				: "Revert: dropped " + String.join(", ", revert.dropped()) + ".");
+		// Committed Memgraph-only statements have nothing a revert could drop.
+		if (!revert.dropped().isEmpty() || revert.committed().isEmpty()) {
+			lines.add(revert.dropped().isEmpty() ? "Revert: nothing to drop."
+					: "Revert: dropped " + String.join(", ", revert.dropped()) + ".");
+		}
 		if (!revert.failedDrops().isEmpty()) {
 			lines.add("Revert incomplete. Drop these by hand before the next migrate:");
 			revert.failedDrops().forEach(f -> lines.add("  " + f.statement() + ";  (DROP failed: " + f.reason() + ")"));

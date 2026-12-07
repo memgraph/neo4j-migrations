@@ -185,12 +185,13 @@ final class MemgraphSchemaScript {
 	/**
 	 * Runs one schema statement between two schema snapshots. The snapshot after the
 	 * previous schema statement is the one before this statement unless another statement
-	 * ran since. A CREATE by another session between the two counts as this statement's.
+	 * ran since or this one is a DROP. Another session's change between the two counts as
+	 * this statement's: a CREATE as created by it, a drop during a DROP as its own.
 	 */
 	@SuppressWarnings("deprecation")
 	private void runSchemaStatement(int number, String statement) {
 		Set<SchemaObject> snapshot = this.last;
-		if (snapshot == null || this.readSinceSnapshot) {
+		if (snapshot == null || this.readSinceSnapshot || MemgraphStatements.isDrop(statement)) {
 			snapshot = takeSnapshot();
 		}
 		this.before = snapshot;
@@ -252,6 +253,7 @@ final class MemgraphSchemaScript {
 			return cause;
 		}
 		List<String> notes = new ArrayList<>();
+		boolean failedInSchemaStatement = this.inSchemaStatement;
 		Set<SchemaObject> end;
 		try {
 			// The failed statement can have committed before its error arrived.
@@ -263,9 +265,9 @@ final class MemgraphSchemaScript {
 		catch (RuntimeException ex) {
 			cause.addSuppressed(ex);
 			end = this.last;
-			notes.add(String.format(
-					"Schema not read after statement %d (%s): the lines above reflect the schema before it; objects statement %d created were not dropped.",
-					this.current, ex.getMessage(), this.current));
+			notes.add(String.format("Schema not read after statement %d (%s): the lines above reflect the schema before it%s",
+					this.current, ex.getMessage(), failedInSchemaStatement
+							? String.format("; objects statement %d created were not dropped.", this.current) : "."));
 		}
 		// Objects that existed before the script are never dropped (D5: drop only).
 		Map<SchemaObject, String> sent = new LinkedHashMap<>();
