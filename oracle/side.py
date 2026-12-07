@@ -2,12 +2,15 @@
 
 Usage: side.py <neo4j|memgraph> <bolt port> <cli dir> <checksum classes dir> <scenario dir> <work dir> <out json>
 Every scenario starts from an empty database (the caller restarts or resets it). After each step the state is:
-exit (0/1), history, schema (raw rows, normalized by compare.py), data, lock, output (not compared).
+exit (0/1), history, schema (raw rows, normalized by compare.py), data, lock, output (not compared), hook events.
+A step with `hook:` (Memgraph side only) runs the CLI through hook_proxy.py, which runs foreign-session statements
+at a fixed point of the run.
 """
 import json
 import os
 import pathlib
 import shutil
+import socket
 import subprocess
 import sys
 
@@ -89,6 +92,29 @@ def data(driver):
     return out
 
 
+def free_port():
+    s = socket.socket()
+    s.bind(("", 0))
+    port = s.getsockname()[1]
+    s.close()
+    return port
+
+
+def start_hook(port, hook, work):
+    """-> (proxy process, proxy port, event log path)."""
+    log = pathlib.Path(work).parent / (pathlib.Path(work).name + ".hook.log")
+    log.unlink(missing_ok=True)
+    log.touch()
+    proxy_port = free_port()
+    proc = subprocess.Popen([sys.executable, "-I", str(pathlib.Path(__file__).with_name("hook_proxy.py")),
+                             str(proxy_port), str(port), json.dumps(hook), str(log)],
+                            stdout=subprocess.PIPE, text=True)
+    if proc.stdout.readline().strip() != "READY":
+        proc.kill()
+        raise RuntimeError("hook proxy did not start")
+    return proc, proxy_port, log
+
+
 def local_checksums(cli_dir, classes_dir, work):
     files = sorted(str(p) for p in pathlib.Path(work).glob("*.cypher") if p.name[0] in "VR")
     if not files:
@@ -120,20 +146,30 @@ def main():
                 f.write(edit["text"].rstrip("\n") + "\n")
         for q in step.get(f"setup_{side}", step.get("setup", [])):
             run(driver, q)
-        cmd = [f"{cli_dir}/bin/neo4j-migrations", "-a", f"bolt://localhost:{port}", "-u", "neo4j", "-p", "x",
+        hook = step.get("hook") if side == "memgraph" else None
+        proxy = None
+        cli_port = port
+        if hook:
+            proxy, cli_port, hook_log = start_hook(port, hook, work)
+        cmd = [f"{cli_dir}/bin/neo4j-migrations", "-a", f"bolt://localhost:{cli_port}", "-u", "neo4j", "-p", "x",
                "--location", f"file://{work}", *step.get("args", []), *step["cmd"]]
         try:
             proc = subprocess.run(cmd, capture_output=True, text=True, timeout=step.get("timeout", 120))
             code, output = proc.returncode, proc.stdout + proc.stderr
         except subprocess.TimeoutExpired as e:
             code, output = 124, f"TIMEOUT {e}"
+        events = []
+        if proxy:
+            proxy.kill()
+            proxy.wait()
+            events = hook_log.read_text().splitlines()
         sums = local_checksums(cli_dir, classes_dir, work)
         chain, orphans = history(driver)
         for h in chain:
             h["checksum_local"] = h.pop("checksum") in sums.get(h["version"], [])
         states.append({"cmd": " ".join(step.get("args", []) + step["cmd"]), "exit": 0 if code == 0 else 1,
                        "history": chain, "orphans": orphans, "schema": schema(driver), "data": data(driver),
-                       "lock": run(driver, "MATCH (l:__Neo4jMigrationsLock) RETURN count(l) AS c")[0]["c"],
+                       "lock": run(driver, "MATCH (l:__Neo4jMigrationsLock) RETURN count(l) AS c")[0]["c"], "hook": events,
                        "output": [l for l in output.splitlines() if l.strip() and not l.lstrip().startswith("at ")]})
     driver.close()
     pathlib.Path(out_path).write_text(json.dumps({"scenario": scenario.name, "side": side, "states": states}, indent=1))

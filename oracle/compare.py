@@ -77,6 +77,14 @@ def normalize_state(state, node_key_normalization=True):
     return s
 
 
+def step_checks(name):
+    """-> ({step: output text}, {step: hook event}) from steps.yaml; they apply to the Memgraph side."""
+    steps = yaml.safe_load((SCENARIOS / name / "steps.yaml").read_text())["steps"]
+    outputs = {i: s["output_contains"] for i, s in enumerate(steps) if s.get("output_contains")}
+    hooks = {i: ("released" if "hold_tx_from" in s["hook"] else "fired") for i, s in enumerate(steps) if s.get("hook")}
+    return outputs, hooks
+
+
 def first_difference(expected_states, actual_states, output_checks=None):
     if len(expected_states) != len(actual_states):
         return f"step count {len(expected_states)} != {len(actual_states)}"
@@ -114,7 +122,11 @@ def compare_one(name, out_dir, node_key_normalization=True):
     act = [normalize_state(s, node_key_normalization) for s in actual_raw]
     for s, raw in zip(act, actual_raw):
         s["output_raw"] = raw.get("output", [])
-    return first_difference(exp, act, checks)
+    outputs, hooks = step_checks(name)
+    for i, want in hooks.items():
+        if i < len(actual_raw) and want not in actual_raw[i].get("hook", []):
+            return f"step {i} hook: no '{want}' event (got {actual_raw[i].get('hook', [])})"
+    return first_difference(exp, act, {**checks, **outputs})
 
 
 def expected_red(done):
