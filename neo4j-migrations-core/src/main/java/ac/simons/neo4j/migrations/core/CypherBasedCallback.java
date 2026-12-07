@@ -80,7 +80,7 @@ final class CypherBasedCallback implements Callback {
 		UnaryOperator<SessionConfig.Builder> sessionCustomizer = (event.getPhase() != LifecyclePhase.BEFORE_FIRST_USE)
 				? UnaryOperator.identity() : builder -> SessionConfig.builder().withDefaultAccessMode(AccessMode.WRITE);
 		DefaultCypherResource.executeIn(this.cypherResource, event.getContext(), sessionCustomizer,
-				this.cypherResource.getIdentifier());
+				MemgraphStatements.Subject.callback(this.cypherResource.getIdentifier()));
 	}
 
 }

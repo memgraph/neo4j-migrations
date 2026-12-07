@@ -89,6 +89,31 @@ final class MemgraphStatements {
 
 	}
 
+	/**
+	 * What a script belongs to: a migration, which gets a history entry, or a callback.
+	 *
+	 * @param name the migration version or the callback identifier
+	 * @param callback whether the script is a callback
+	 */
+	record Subject(String name, boolean callback) {
+
+		static Subject migration(String version) {
+			return new Subject(version, false);
+		}
+
+		static Subject callback(String identifier) {
+			return new Subject(identifier, true);
+		}
+
+		/**
+		 * {@return the subject at the start of a message}
+		 */
+		String heading() {
+			return "Migration " + this.name;
+		}
+
+	}
+
 	static boolean isSchema(String statement) {
 		return SCHEMA_PATTERN.matcher(statement).find();
 	}
@@ -149,46 +174,46 @@ final class MemgraphStatements {
 				? title.substring(0, title.length() - ALREADY_EXISTS_SUFFIX.length()) : title;
 	}
 
-	static String alreadyExists(String version, int statement, String title) {
+	static String alreadyExists(Subject subject, int statement, String title) {
 		return String.format(
 				"Migration %s, statement %d: %s already exists and the statement has no IF NOT EXISTS. It may be left over from an interrupted run of %s (tool killed, or history write failed); drop it, then run migrate again.",
-				version, statement, existingObject(title), version);
+				subject.name(), statement, existingObject(title), subject.name());
 	}
 
-	static String alreadyExistsWarning(String version, int statement, String title) {
+	static String alreadyExistsWarning(Subject subject, int statement, String title) {
 		return String.format("Migration %s, statement %d: %s already exists; Memgraph treats the CREATE as a no-op.",
-				version, statement, existingObject(title));
+				subject.name(), statement, existingObject(title));
 	}
 
-	static String createFailed(String version, int statement, String title) {
-		return String.format("Migration %s, statement %d: %s", version, statement, title);
+	static String createFailed(Subject subject, int statement, String title) {
+		return String.format("%s, statement %d: %s", subject.heading(), statement, title);
 	}
 
-	static String mixesSchemaAndData(String version, int statement) {
+	static String mixesSchemaAndData(Subject subject, int statement) {
 		return String.format(
 				"Migration %s mixes schema statements and data writes (statement %d). Memgraph cannot revert data writes; split the script, or run it with --transaction-mode PER_STATEMENT (no revert).",
-				version, statement);
+				subject.name(), statement);
 	}
 
-	static String memgraphOnly(String version, int statement) {
+	static String memgraphOnly(Subject subject, int statement) {
 		return String.format(
 				"Migration %s, statement %d: Memgraph runs this statement only on its own, not in a migration with schema statements. Move it to a migration of its own.",
-				version, statement);
+				subject.name(), statement);
 	}
 
 	/**
 	 * The first line of a revert report: the fork's own message, or the database error
 	 * with the version and statement number.
-	 * @param version the migration version
+	 * @param subject the migration or callback
 	 * @param statement the number of the failed statement
 	 * @param cause the exception that stopped the script
 	 * @return the cause line
 	 */
-	static String causeLine(String version, int statement, Exception cause) {
+	static String causeLine(Subject subject, int statement, Exception cause) {
 		if (cause instanceof MigrationsException) {
 			return String.valueOf(cause.getMessage());
 		}
-		return String.format("Migration %s, statement %d: %s", version, statement, cause.getMessage());
+		return String.format("%s, statement %d: %s", subject.heading(), statement, cause.getMessage());
 	}
 
 	static String leftovers(List<String> objects) {
@@ -197,7 +222,7 @@ final class MemgraphStatements {
 
 	/**
 	 * The error of a failed script after the revert (D20). Empty sections are left out.
-	 * @param version the migration version
+	 * @param subject the migration or callback
 	 * @param causeLine see {@link #causeLine}
 	 * @param dropped the objects the revert dropped, in drop order
 	 * @param failedDrops the DROP statements that failed, each with the driver message
@@ -205,7 +230,7 @@ final class MemgraphStatements {
 	 * @param foreignDrops objects another session dropped during the script
 	 * @return the message
 	 */
-	static String revertReport(String version, String causeLine, List<String> dropped, List<FailedDrop> failedDrops,
+	static String revertReport(Subject subject, String causeLine, List<String> dropped, List<FailedDrop> failedDrops,
 			List<String> leftovers, List<String> foreignDrops) {
 		StringBuilder sb = new StringBuilder(causeLine).append('\n');
 		sb.append(dropped.isEmpty() ? "Revert: nothing to drop." : "Revert: dropped " + String.join(", ", dropped) + ".")
@@ -223,7 +248,7 @@ final class MemgraphStatements {
 				.append(String.join(", ", foreignDrops))
 				.append(".\n");
 		}
-		return sb.append("No history entry was written for ").append(version).append('.').toString();
+		return sb.append("No history entry was written for ").append(subject.name()).append('.').toString();
 	}
 
 	/**

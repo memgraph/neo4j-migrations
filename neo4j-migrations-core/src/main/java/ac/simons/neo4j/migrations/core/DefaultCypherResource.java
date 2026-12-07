@@ -207,7 +207,7 @@ final class DefaultCypherResource implements CypherResource {
 	 * messages
 	 */
 	static void executeIn(CypherResource cypherResource, MigrationContext context,
-			UnaryOperator<SessionConfig.Builder> sessionCustomizer, String version) {
+			UnaryOperator<SessionConfig.Builder> sessionCustomizer, MemgraphStatements.Subject subject) {
 
 		List<String> executableStatements = cypherResource.getExecutableStatements();
 		Map<String, String> placeholders = context.getConfig().getPlaceholders();
@@ -239,7 +239,7 @@ final class DefaultCypherResource implements CypherResource {
 					.orElse(TransactionConfig.builder().withDefaultTimeout())
 					.build();
 				if (memgraph && transactionMode == MigrationsConfig.TransactionMode.PER_MIGRATION) {
-					numberOfStatements = executeOnMemgraph(version, session, transactionConfig,
+					numberOfStatements = executeOnMemgraph(subject, session, transactionConfig,
 							context.getConfig().getCypherVersion(), statementsForDatabase);
 				}
 				else if (transactionMode == MigrationsConfig.TransactionMode.PER_STATEMENT
@@ -283,7 +283,7 @@ final class DefaultCypherResource implements CypherResource {
 	 * script restarts in phase 2. Phase 2 runs schema statements in auto-commit and every
 	 * other statement in a read transaction, so a data write is refused before it runs.
 	 */
-	private static int executeOnMemgraph(String version, Session session, TransactionConfig transactionConfig,
+	private static int executeOnMemgraph(MemgraphStatements.Subject subject, Session session, TransactionConfig transactionConfig,
 			CypherVersion cypherVersion, List<String> statements) {
 
 		if (statements.stream().anyMatch(MemgraphStatements::isBatched)) {
@@ -311,7 +311,7 @@ final class DefaultCypherResource implements CypherResource {
 						ex.getMessage());
 			}
 		}
-		return new MemgraphSchemaScript(version, session, transactionConfig, cypherVersion).execute(statements);
+		return new MemgraphSchemaScript(subject, session, transactionConfig, cypherVersion).execute(statements);
 	}
 
 	private static int executeInSeparateTransactions(Session session, TransactionConfig transactionConfig,

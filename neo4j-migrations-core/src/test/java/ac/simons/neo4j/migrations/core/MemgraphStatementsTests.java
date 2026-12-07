@@ -30,6 +30,8 @@ class MemgraphStatementsTests {
 
 	private static final String MEMGRAPH_CODE = "Memgraph.ClientError.MemgraphError.MemgraphError";
 
+	private static final MemgraphStatements.Subject MIGRATION_001 = MemgraphStatements.Subject.migration("001");
+
 	private static final String INDEX_EXISTS = "Index on label A on properties p already exists.";
 
 	@ParameterizedTest
@@ -172,19 +174,19 @@ class MemgraphStatementsTests {
 
 	@Test
 	void alreadyExistsText() {
-		assertThat(MemgraphStatements.alreadyExists("001", 2, INDEX_EXISTS)).isEqualTo(
+		assertThat(MemgraphStatements.alreadyExists(MIGRATION_001, 2, INDEX_EXISTS)).isEqualTo(
 				"Migration 001, statement 2: Index on label A on properties p already exists and the statement has no IF NOT EXISTS. It may be left over from an interrupted run of 001 (tool killed, or history write failed); drop every index and constraint of migration 001 that already exists, then run migrate again.");
 	}
 
 	@Test
 	void alreadyExistsWarningText() {
-		assertThat(MemgraphStatements.alreadyExistsWarning("001", 2, INDEX_EXISTS)).isEqualTo(
+		assertThat(MemgraphStatements.alreadyExistsWarning(MIGRATION_001, 2, INDEX_EXISTS)).isEqualTo(
 				"Migration 001, statement 2: Index on label A on properties p already exists; Memgraph treats the CREATE as a no-op.");
 	}
 
 	@Test
 	void createFailedText() {
-		assertThat(MemgraphStatements.createFailed("001", 3,
+		assertThat(MemgraphStatements.createFailed(MIGRATION_001, 3,
 				"Error while creating vector index vi, for more information check the logs."))
 			.isEqualTo(
 					"Migration 001, statement 3: Error while creating vector index vi, for more information check the logs.");
@@ -192,13 +194,13 @@ class MemgraphStatementsTests {
 
 	@Test
 	void mixesSchemaAndDataText() {
-		assertThat(MemgraphStatements.mixesSchemaAndData("001", 2)).isEqualTo(
+		assertThat(MemgraphStatements.mixesSchemaAndData(MIGRATION_001, 2)).isEqualTo(
 				"Migration 001 mixes schema statements and data writes (statement 2). Memgraph cannot revert data writes; split the script, or run it with --transaction-mode PER_STATEMENT (no revert).");
 	}
 
 	@Test
 	void memgraphOnlyText() {
-		assertThat(MemgraphStatements.memgraphOnly("001", 2)).isEqualTo(
+		assertThat(MemgraphStatements.memgraphOnly(MIGRATION_001, 2)).isEqualTo(
 				"Migration 001, statement 2: Memgraph runs this statement only on its own, not in a migration with schema statements. Move it to a migration of its own.");
 	}
 
@@ -210,20 +212,20 @@ class MemgraphStatementsTests {
 
 	@Test
 	void causeLineKeepsForkMessages() {
-		assertThat(MemgraphStatements.causeLine("001", 2,
-				new MigrationsException(MemgraphStatements.mixesSchemaAndData("001", 2))))
-			.isEqualTo(MemgraphStatements.mixesSchemaAndData("001", 2));
+		assertThat(MemgraphStatements.causeLine(MIGRATION_001, 2,
+				new MigrationsException(MemgraphStatements.mixesSchemaAndData(MIGRATION_001, 2))))
+			.isEqualTo(MemgraphStatements.mixesSchemaAndData(MIGRATION_001, 2));
 	}
 
 	@Test
 	void causeLineNamesStatementOfDatabaseErrors() {
-		assertThat(MemgraphStatements.causeLine("001", 2, new ClientException(MEMGRAPH_CODE, "boom")))
+		assertThat(MemgraphStatements.causeLine(MIGRATION_001, 2, new ClientException(MEMGRAPH_CODE, "boom")))
 			.isEqualTo("Migration 001, statement 2: boom");
 	}
 
 	@Test
 	void revertReportFullRevert() {
-		assertThat(MemgraphStatements.revertReport("001", "Migration 001, statement 2: boom", List.of("index :A(p)"),
+		assertThat(MemgraphStatements.revertReport(MIGRATION_001, "Migration 001, statement 2: boom", List.of("index :A(p)"),
 				List.of(), List.of(), List.of()))
 			.isEqualTo("""
 					Migration 001, statement 2: boom
@@ -233,7 +235,7 @@ class MemgraphStatementsTests {
 
 	@Test
 	void revertReportAllSections() {
-		assertThat(MemgraphStatements.revertReport("001", "Migration 001, statement 3: boom",
+		assertThat(MemgraphStatements.revertReport(MIGRATION_001, "Migration 001, statement 3: boom",
 				List.of("unique constraint :K(a)", "index :R(p)"),
 				List.of(new MemgraphStatements.FailedDrop("DROP CONSTRAINT ON (n:K) ASSERT EXISTS (n.b)",
 						"Cannot get read-only access to the storage. Try stopping other parallel queries.")),
@@ -250,7 +252,7 @@ class MemgraphStatementsTests {
 
 	@Test
 	void revertReportNothingDropped() {
-		assertThat(MemgraphStatements.revertReport("001", "Migration 001, statement 2: boom", List.of(), List.of(),
+		assertThat(MemgraphStatements.revertReport(MIGRATION_001, "Migration 001, statement 2: boom", List.of(), List.of(),
 				List.of(), List.of("index :Other(z)")))
 			.isEqualTo("""
 					Migration 001, statement 2: boom

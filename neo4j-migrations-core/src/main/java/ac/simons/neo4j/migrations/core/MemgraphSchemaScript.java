@@ -44,7 +44,7 @@ final class MemgraphSchemaScript {
 
 	private static final Logger LOGGER = Logger.getLogger(MemgraphSchemaScript.class.getName());
 
-	private final String version;
+	private final MemgraphStatements.Subject subject;
 
 	private final Session session;
 
@@ -71,14 +71,14 @@ final class MemgraphSchemaScript {
 
 	private int current;
 
-	MemgraphSchemaScript(String version, Session session, TransactionConfig transactionConfig,
+	MemgraphSchemaScript(MemgraphStatements.Subject subject, Session session, TransactionConfig transactionConfig,
 			CypherVersion cypherVersion) {
-		this(version, session, transactionConfig, cypherVersion, HBD.STORAGE_ACCESS_MAX_WAIT);
+		this(subject, session, transactionConfig, cypherVersion, HBD.STORAGE_ACCESS_MAX_WAIT);
 	}
 
-	MemgraphSchemaScript(String version, Session session, TransactionConfig transactionConfig,
+	MemgraphSchemaScript(MemgraphStatements.Subject subject, Session session, TransactionConfig transactionConfig,
 			CypherVersion cypherVersion, Duration maxWait) {
-		this.version = version;
+		this.subject = subject;
 		this.session = session;
 		this.transactionConfig = transactionConfig;
 		this.cypherVersion = cypherVersion;
@@ -127,7 +127,7 @@ final class MemgraphSchemaScript {
 					continue;
 				}
 				if (!memgraphOnly.isEmpty()) {
-					throw new MemgraphScriptException(MemgraphStatements.memgraphOnly(this.version, memgraphOnly.get(0)),
+					throw new MemgraphScriptException(MemgraphStatements.memgraphOnly(this.subject, memgraphOnly.get(0)),
 							ex);
 				}
 				if (schemaRejection) {
@@ -136,15 +136,15 @@ final class MemgraphSchemaScript {
 					continue;
 				}
 				if (memgraphOnlyRejection) {
-					throw new MemgraphScriptException(MemgraphStatements.memgraphOnly(this.version, number), ex);
+					throw new MemgraphScriptException(MemgraphStatements.memgraphOnly(this.subject, number), ex);
 				}
 				if (MemgraphStatements.isReadModeRefusal(ex)) {
-					throw new MemgraphScriptException(MemgraphStatements.mixesSchemaAndData(this.version, number), ex);
+					throw new MemgraphScriptException(MemgraphStatements.mixesSchemaAndData(this.subject, number), ex);
 				}
 				throw ex;
 			}
 			if (!memgraphOnly.isEmpty()) {
-				throw new MemgraphScriptException(MemgraphStatements.memgraphOnly(this.version, memgraphOnly.get(0)));
+				throw new MemgraphScriptException(MemgraphStatements.memgraphOnly(this.subject, memgraphOnly.get(0)));
 			}
 		}
 		for (int number : memgraphOnly) {
@@ -177,11 +177,11 @@ final class MemgraphSchemaScript {
 			this.alreadyExists |= duplicate == Duplicate.FAIL || duplicate == Duplicate.WARN
 					|| duplicate == Duplicate.NO_OP;
 			switch (duplicate) {
-				case FAIL -> throw new MemgraphScriptException(MemgraphStatements.alreadyExists(this.version, number, title));
+				case FAIL -> throw new MemgraphScriptException(MemgraphStatements.alreadyExists(this.subject, number, title));
 				case ERROR ->
-					throw new MemgraphScriptException(MemgraphStatements.createFailed(this.version, number, title));
+					throw new MemgraphScriptException(MemgraphStatements.createFailed(this.subject, number, title));
 				case WARN ->
-					LOGGER.log(Level.WARNING, MemgraphStatements.alreadyExistsWarning(this.version, number, title));
+					LOGGER.log(Level.WARNING, MemgraphStatements.alreadyExistsWarning(this.subject, number, title));
 				case NO_OP, NONE -> {
 				}
 			}
@@ -257,8 +257,8 @@ final class MemgraphSchemaScript {
 			return cause;
 		}
 		return new MemgraphScriptException(
-				MemgraphStatements.revertReport(this.version,
-						MemgraphStatements.causeLine(this.version, this.current, cause), dropped, failedDrops,
+				MemgraphStatements.revertReport(this.subject,
+						MemgraphStatements.causeLine(this.subject, this.current, cause), dropped, failedDrops,
 						leftovers, foreign),
 				cause);
 	}

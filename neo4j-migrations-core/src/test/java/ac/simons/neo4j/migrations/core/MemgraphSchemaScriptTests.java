@@ -260,7 +260,7 @@ class MemgraphSchemaScriptTests {
 
 		Throwable thrown = fake.execute("CREATE INDEX FOR (n:D) ON (n.p)", "CREATE (:D {p: 1})");
 
-		assertThat(thrown).hasMessage(MemgraphStatements.mixesSchemaAndData("001", 2) + """
+		assertThat(thrown).hasMessage(MemgraphStatements.mixesSchemaAndData(MemgraphStatements.Subject.migration("001"), 2) + """
 
 				Revert: dropped index :D(p).
 				No history entry was written for 001.""");
@@ -502,7 +502,7 @@ class MemgraphSchemaScriptTests {
 				}
 				throw new AssertionError("unexpected session call " + method);
 			});
-			MemgraphSchemaScript script = new MemgraphSchemaScript("001", session,
+			MemgraphSchemaScript script = new MemgraphSchemaScript(MemgraphStatements.Subject.migration("001"), session,
 					TransactionConfig.builder().build(), CypherVersion.DATABASE_DEFAULT, Duration.ofMillis(200));
 			Throwable thrown = catchThrowable(() -> script.execute(List.of(statements)));
 			assertThat(thrown).as("the script must fail").isNotNull();
