@@ -15,10 +15,10 @@
  */
 package ac.simons.neo4j.migrations.core;
 
+import java.time.Duration;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
-import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
 import java.util.logging.Level;
 
@@ -38,6 +38,11 @@ import org.neo4j.driver.summary.SummaryCounters;
  * @since 1.4.0
  */
 final class HBD {
+
+	/**
+	 * How long a statement waits for storage access before its error is thrown.
+	 */
+	static final Duration STORAGE_ACCESS_MAX_WAIT = Duration.ofSeconds(30);
 
 	private HBD() {
 	}
@@ -80,7 +85,11 @@ final class HBD {
 	 * functions retry this on their own; auto-commit statements must retry here.
 	 */
 	static <T> T retryOnMemgraphStorageAccess(Supplier<T> work) {
-		long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+		return retryOnMemgraphStorageAccess(work, STORAGE_ACCESS_MAX_WAIT);
+	}
+
+	static <T> T retryOnMemgraphStorageAccess(Supplier<T> work, Duration maxWait) {
+		long deadline = System.nanoTime() + maxWait.toNanos();
 		long delay = 100;
 		while (true) {
 			try {

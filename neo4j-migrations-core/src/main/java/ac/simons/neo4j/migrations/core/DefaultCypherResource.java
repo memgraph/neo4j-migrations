@@ -51,7 +51,6 @@ import org.neo4j.driver.SessionConfig;
 import org.neo4j.driver.SimpleQueryRunner;
 import org.neo4j.driver.TransactionConfig;
 import org.neo4j.driver.exceptions.Neo4jException;
-import org.neo4j.driver.summary.Notification;
 import org.neo4j.driver.summary.ResultSummary;
 import org.neo4j.driver.summary.SummaryCounters;
 
@@ -312,73 +311,7 @@ final class DefaultCypherResource implements CypherResource {
 						ex.getMessage());
 			}
 		}
-		return executeSchemaScript(version, session, transactionConfig, cypherVersion, statements);
-	}
-
-	private static int executeSchemaScript(String version, Session session, TransactionConfig transactionConfig,
-			CypherVersion cypherVersion, List<String> statements) {
-
-		boolean hasSchema = statements.stream().anyMatch(MemgraphStatements::isSchema);
-		// Leading statements Memgraph runs only on their own (trigger, enum, TTL, ...);
-		// allowed only when the whole script consists of them.
-		List<Integer> memgraphOnly = new ArrayList<>();
-		for (int i = 0; i < statements.size(); ++i) {
-			String statement = statements.get(i);
-			int number = i + 1;
-			if (MemgraphStatements.isSchema(statement)) {
-				runSchemaStatement(version, number, session, cypherVersion, statement);
-				continue;
-			}
-			try {
-				session.executeRead(t -> run(cypherVersion, t, statement), transactionConfig);
-			}
-			catch (Neo4jException ex) {
-				boolean schemaRejection = MemgraphStatements.isSchemaRejection(ex);
-				boolean memgraphOnlyRejection = HBD.isMemgraphAutoCommitOnly(ex) && !schemaRejection;
-				if (memgraphOnlyRejection && !hasSchema && memgraphOnly.size() == i) {
-					memgraphOnly.add(number);
-					continue;
-				}
-				if (!memgraphOnly.isEmpty()) {
-					throw new MigrationsException(MemgraphStatements.memgraphOnly(version, memgraphOnly.get(0)), ex);
-				}
-				if (schemaRejection) {
-					hasSchema = true;
-					runSchemaStatement(version, number, session, cypherVersion, statement);
-					continue;
-				}
-				if (memgraphOnlyRejection) {
-					throw new MigrationsException(MemgraphStatements.memgraphOnly(version, number), ex);
-				}
-				if (MemgraphStatements.isReadModeRefusal(ex)) {
-					throw new MigrationsException(MemgraphStatements.mixesSchemaAndData(version, number), ex);
-				}
-				throw ex;
-			}
-			if (!memgraphOnly.isEmpty()) {
-				throw new MigrationsException(MemgraphStatements.memgraphOnly(version, memgraphOnly.get(0)));
-			}
-		}
-		for (int number : memgraphOnly) {
-			HBD.retryOnMemgraphStorageAccess(() -> run(cypherVersion, session, statements.get(number - 1)));
-		}
-		return statements.size();
-	}
-
-	@SuppressWarnings("deprecation")
-	private static void runSchemaStatement(String version, int number, Session session, CypherVersion cypherVersion,
-			String statement) {
-		ResultSummary summary = HBD.retryOnMemgraphStorageAccess(() -> runForSummary(cypherVersion, session, statement));
-		for (Notification notification : summary.notifications()) {
-			String title = notification.title();
-			switch (MemgraphStatements.checkNotification(statement, notification.code(), title)) {
-				case FAIL -> throw new MigrationsException(MemgraphStatements.alreadyExists(version, number, title));
-				case ERROR -> throw new MigrationsException(MemgraphStatements.createFailed(version, number, title));
-				case WARN -> LOGGER.log(Level.WARNING, MemgraphStatements.alreadyExistsWarning(version, number, title));
-				case NO_OP, NONE -> {
-				}
-			}
-		}
+		return new MemgraphSchemaScript(version, session, transactionConfig, cypherVersion).execute(statements);
 	}
 
 	private static int executeInSeparateTransactions(Session session, TransactionConfig transactionConfig,
