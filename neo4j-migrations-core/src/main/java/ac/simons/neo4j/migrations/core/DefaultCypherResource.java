@@ -51,6 +51,7 @@ import org.neo4j.driver.SessionConfig;
 import org.neo4j.driver.SimpleQueryRunner;
 import org.neo4j.driver.TransactionConfig;
 import org.neo4j.driver.exceptions.Neo4jException;
+import org.neo4j.driver.summary.Notification;
 import org.neo4j.driver.summary.ResultSummary;
 import org.neo4j.driver.summary.SummaryCounters;
 
@@ -364,9 +365,20 @@ final class DefaultCypherResource implements CypherResource {
 		return statements.size();
 	}
 
+	@SuppressWarnings("deprecation")
 	private static void runSchemaStatement(String version, int number, Session session, CypherVersion cypherVersion,
 			String statement) {
-		HBD.retryOnMemgraphStorageAccess(() -> runForSummary(cypherVersion, session, statement));
+		ResultSummary summary = HBD.retryOnMemgraphStorageAccess(() -> runForSummary(cypherVersion, session, statement));
+		for (Notification notification : summary.notifications()) {
+			String title = notification.title();
+			switch (MemgraphStatements.checkNotification(statement, notification.code(), title)) {
+				case FAIL -> throw new MigrationsException(MemgraphStatements.alreadyExists(version, number, title));
+				case ERROR -> throw new MigrationsException(MemgraphStatements.createFailed(version, number, title));
+				case WARN -> LOGGER.log(Level.WARNING, MemgraphStatements.alreadyExistsWarning(version, number, title));
+				case NO_OP, NONE -> {
+				}
+			}
+		}
 	}
 
 	private static int executeInSeparateTransactions(Session session, TransactionConfig transactionConfig,
