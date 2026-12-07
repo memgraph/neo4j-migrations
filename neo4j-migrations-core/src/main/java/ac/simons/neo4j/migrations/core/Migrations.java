@@ -278,7 +278,10 @@ public final class Migrations {
 	 * Memgraph
 	 */
 	public Optional<String> getVersionOrderConflict() {
-		return Optional.empty();
+		if (!HBD.isMemgraph(getConnectionDetails())) {
+			return Optional.empty();
+		}
+		return VersionOrderCheck.conflict(getMigrations().stream().map(Migration::getVersion).toList());
 	}
 
 	/**

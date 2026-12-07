@@ -256,7 +256,7 @@ public final class MigrationsCli implements Runnable {
 	 * always has a value}
 	 */
 	boolean isVersionSortOrderExplicit() {
-		return false;
+		return this.commandSpec.commandLine().getParseResult().hasMatchedOption("--version-sort-order");
 	}
 
 	/**

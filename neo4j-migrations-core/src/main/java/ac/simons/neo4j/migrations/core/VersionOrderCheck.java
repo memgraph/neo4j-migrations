@@ -28,6 +28,21 @@ final class VersionOrderCheck {
 	}
 
 	static Optional<String> conflict(List<MigrationVersion> versions) {
+		List<MigrationVersion> semantic = versions.stream()
+			.sorted(MigrationVersion.getComparator(MigrationsConfig.VersionSortOrder.SEMANTIC))
+			.toList();
+		List<MigrationVersion> lexicographic = versions.stream()
+			.sorted(MigrationVersion.getComparator(MigrationsConfig.VersionSortOrder.LEXICOGRAPHIC))
+			.toList();
+		for (int i = 0; i < semantic.size(); ++i) {
+			String first = semantic.get(i).getValue();
+			String other = lexicographic.get(i).getValue();
+			if (!first.equals(other)) {
+				return Optional.of(String.format(
+						"Migrations %s and %s run in a different order with --version-sort-order SEMANTIC (%s first, the default of this tool) and LEXICOGRAPHIC (%s first, the default of tool 2.x). Give --version-sort-order explicitly.",
+						first, other, first, other));
+			}
+		}
 		return Optional.empty();
 	}
 
