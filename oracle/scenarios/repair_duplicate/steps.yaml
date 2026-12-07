@@ -1,0 +1,14 @@
+note: duplicated version in the remote chain, then validate and repair
+steps:
+- cmd:
+  - migrate
+- cmd:
+  - validate
+  setup:
+  - MATCH (b:__Neo4jMigration {version:'001'})-[r:MIGRATED_TO]->(c:__Neo4jMigration {version:'002'}) CREATE (d:__Neo4jMigration)
+    SET d = properties(b) CREATE (b)-[r2:MIGRATED_TO]->(d) SET r2 = properties(r) CREATE (d)-[r3:MIGRATED_TO]->(c)
+    SET r3 = properties(r) DELETE r
+- cmd:
+  - repair
+- cmd:
+  - validate

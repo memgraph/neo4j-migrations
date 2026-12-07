@@ -1,0 +1,11 @@
+note: repeatable migration changed after apply
+steps:
+- cmd:
+  - migrate
+- cmd:
+  - validate
+  append:
+  - file: R010__rep.cypher
+    text: 'CREATE (:D {v: 2});'
+- cmd:
+  - migrate

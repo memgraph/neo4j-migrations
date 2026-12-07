@@ -1,0 +1,4 @@
+note: DROP by name (out of scope for the target migrations)
+steps:
+- cmd:
+  - migrate

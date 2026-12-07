@@ -1,0 +1,11 @@
+note: a lower version added after a higher one was applied
+steps:
+- cmd:
+  - migrate
+- cmd:
+  - migrate
+  args:
+  - --out-of-order
+  append:
+  - file: V002__b.cypher
+    text: 'CREATE (:OO {v: 2});'

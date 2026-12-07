@@ -1,0 +1,17 @@
+ablations:
+- why: repair left the duplicate
+  step: 2
+  set:
+    history:
+    - - '001'
+      - true
+      - 0
+    - - '001'
+      - true
+      - 0
+    - - '002'
+      - true
+      - 0
+    - - '003'
+      - true
+      - 0

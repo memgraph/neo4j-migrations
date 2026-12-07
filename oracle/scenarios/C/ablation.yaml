@@ -1,0 +1,9 @@
+ablations:
+- why: callback ran
+  step: 0
+  set:
+    exit: 0
+  schema_add:
+  - - index
+    - CallbackLog
+    - - phase

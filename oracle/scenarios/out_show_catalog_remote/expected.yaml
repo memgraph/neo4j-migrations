@@ -1,0 +1,25 @@
+divergence: "remote catalog reads SHOW \u2026 YIELD, which Memgraph does not parse (out of scope, \xA71)"
+steps:
+- exit: 0
+  history:
+  - version: '001'
+    checksum_local: true
+    repeated: 0
+  schema_normalized:
+  - - index
+    - SC
+    - - p
+  data: {}
+  lock: 0
+- exit: 1
+  history:
+  - version: '001'
+    checksum_local: true
+    repeated: 0
+  schema_normalized:
+  - - index
+    - SC
+    - - p
+  data: {}
+  lock: 0
+  output_contains: mismatched input 'YIELD'

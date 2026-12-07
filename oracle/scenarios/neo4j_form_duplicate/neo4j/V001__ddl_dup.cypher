@@ -1,0 +1,3 @@
+CREATE INDEX a_idx1 FOR (n:A) ON (n.p);
+CREATE INDEX a_bad FOR (n:A) ON (n.p);
+CREATE CONSTRAINT a_c1 FOR (n:A) REQUIRE n.u IS UNIQUE;

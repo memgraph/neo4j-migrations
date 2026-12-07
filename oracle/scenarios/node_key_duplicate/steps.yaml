@@ -1,0 +1,4 @@
+note: a node key, then the same node key in a later migration, no IF NOT EXISTS
+steps:
+- cmd:
+  - migrate

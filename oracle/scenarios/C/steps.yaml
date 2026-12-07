@@ -1,0 +1,6 @@
+note: afterMigrate callback with DDL then MERGE; migrate twice
+steps:
+- &id001
+  cmd:
+  - migrate
+- *id001

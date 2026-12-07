@@ -1,0 +1,4 @@
+note: 'data-only script: one transaction, as upstream'
+steps:
+- cmd:
+  - migrate

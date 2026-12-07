@@ -1,0 +1,7 @@
+note: 'PER_STATEMENT: statements before the failure stay (Neo4j does not revert)'
+steps:
+- cmd:
+  - migrate
+  args:
+  - --transaction-mode
+  - PER_STATEMENT

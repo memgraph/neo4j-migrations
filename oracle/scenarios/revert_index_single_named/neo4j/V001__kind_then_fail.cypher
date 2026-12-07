@@ -1,0 +1,2 @@
+CREATE INDEX r_index_single FOR (n:R) ON (n.p);
+CREATE CONSTRAINT FOR (n:Dup) REQUIRE n.u IS UNIQUE;

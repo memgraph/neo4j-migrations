@@ -1,0 +1,16 @@
+divergence: 'Memgraph forms have no IF NOT EXISTS: a duplicate is a no-op + warning (D2)'
+steps:
+- exit: 0
+  history:
+  - version: '001'
+    checksum_local: true
+    repeated: 0
+  schema_normalized:
+  - - index
+    - M
+    - - p
+  - - unique
+    - M
+    - - u
+  data: {}
+  lock: 0

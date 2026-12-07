@@ -1,0 +1,4 @@
+note: index, then a unique constraint that fails on existing data, then an index
+steps:
+- cmd:
+  - migrate

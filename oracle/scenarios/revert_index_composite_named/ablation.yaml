@@ -1,0 +1,7 @@
+ablations:
+- why: index_composite left
+  schema_add:
+  - - index
+    - R
+    - - p
+      - q

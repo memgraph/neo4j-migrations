@@ -1,0 +1,26 @@
+ablations:
+- why: assume ignored
+  set:
+    history:
+    - - '001'
+      - true
+      - 0
+    - - '002'
+      - true
+      - 0
+    - - '003'
+      - true
+      - 0
+  data_set:
+    P:
+      count: 3
+      props:
+      - '{"v": 1}'
+      - '{"v": 2}'
+      - '{"v": 3}'
+- why: precondition fails
+  set:
+    exit: 1
+    history: []
+  data_set:
+    P: null

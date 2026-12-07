@@ -1,0 +1,19 @@
+ablations:
+- why: node key parts left
+  step: 0
+  schema_add:
+  - - unique
+    - K
+    - - a
+  - - exists
+    - K
+    - - a
+- why: rerun did not create the node key
+  step: 1
+  schema_remove:
+  - - unique
+    - K
+    - - a
+  - - exists
+    - K
+    - - a

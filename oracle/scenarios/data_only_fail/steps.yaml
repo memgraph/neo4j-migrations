@@ -1,0 +1,4 @@
+note: 'data-only script that fails: the whole transaction rolls back'
+steps:
+- cmd:
+  - migrate

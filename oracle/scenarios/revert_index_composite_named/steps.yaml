@@ -1,0 +1,4 @@
+note: index_composite (named), then a statement that fails
+steps:
+- cmd:
+  - migrate

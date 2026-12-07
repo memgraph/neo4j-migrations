@@ -1,0 +1,4 @@
+note: 'DDL with a batched write, then a failing statement: no revert (D28)'
+steps:
+- cmd:
+  - migrate

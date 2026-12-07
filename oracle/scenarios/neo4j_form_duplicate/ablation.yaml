@@ -1,0 +1,11 @@
+ablations:
+- why: duplicate treated as no-op
+  set:
+    exit: 0
+  schema_add:
+  - - index
+    - A
+    - - p
+  - - unique
+    - A
+    - - u

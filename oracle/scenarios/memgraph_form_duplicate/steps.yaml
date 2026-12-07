@@ -1,0 +1,4 @@
+note: 'Memgraph-form duplicate CREATE: no-op with a warning'
+steps:
+- cmd:
+  - migrate

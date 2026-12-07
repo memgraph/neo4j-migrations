@@ -1,0 +1,17 @@
+note: applied script edited, then repair
+steps:
+- cmd:
+  - migrate
+- cmd:
+  - validate
+  append:
+  - file: V001__a.cypher
+    text: // edited
+- cmd:
+  - migrate
+- cmd:
+  - repair
+- cmd:
+  - validate
+- cmd:
+  - migrate

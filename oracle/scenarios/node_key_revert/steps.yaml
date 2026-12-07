@@ -1,0 +1,8 @@
+note: node key, then a statement that fails; after the data is fixed, migrate again
+steps:
+- cmd:
+  - migrate
+- cmd:
+  - migrate
+  setup:
+  - MATCH (n:Dup) WITH n LIMIT 1 DELETE n

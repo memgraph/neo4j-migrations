@@ -1,0 +1,8 @@
+ablations:
+- why: PER_STATEMENT reverted
+  data_set:
+    PS: null
+  schema_remove:
+  - - index
+    - PS
+    - - v

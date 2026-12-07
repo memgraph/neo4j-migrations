@@ -1,0 +1,4 @@
+note: 'DDL with a batched write: upstream per-statement route (D28)'
+steps:
+- cmd:
+  - migrate

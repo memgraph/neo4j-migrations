@@ -1,0 +1,7 @@
+note: remote catalog is out of scope; pins Memgraph's error
+steps:
+- cmd:
+  - migrate
+- cmd:
+  - show-catalog
+  - mode=remote

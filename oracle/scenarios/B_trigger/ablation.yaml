@@ -1,0 +1,13 @@
+ablations:
+- why: data and trigger left
+  set:
+    exit: 0
+  schema_add:
+  - - trigger
+    - b_trigger
+    - []
+  data_set:
+    Counter:
+      count: 1
+      props:
+      - '{"n": 1}'

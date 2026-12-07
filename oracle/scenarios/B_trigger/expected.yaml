@@ -1,0 +1,7 @@
+divergence: "Neo4j has no CREATE TRIGGER; \xA73a refuses DDL mixed with data writes (D3, D29)"
+steps:
+- exit: 1
+  history: []
+  schema_normalized: []
+  data: {}
+  lock: 0

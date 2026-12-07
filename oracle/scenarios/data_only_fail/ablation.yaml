@@ -1,0 +1,7 @@
+ablations:
+- why: first statement kept
+  data_set:
+    DO:
+      count: 1
+      props:
+      - '{"v": 1}'

@@ -1,0 +1,6 @@
+ablations:
+- why: index_single left
+  schema_add:
+  - - index
+    - R
+    - - p

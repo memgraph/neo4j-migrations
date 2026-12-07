@@ -1,0 +1,1 @@
+CREATE INDEX FOR (n:SC) ON (n.p);
