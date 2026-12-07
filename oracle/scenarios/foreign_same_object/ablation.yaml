@@ -1,0 +1,6 @@
+ablations:
+- why: foreign index dropped by the revert
+  schema_remove:
+  - - index
+    - D
+    - - p

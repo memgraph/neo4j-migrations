@@ -1,0 +1,8 @@
+note: another session creates an index between two DDL statements; the revert drops only the script's index
+steps:
+- cmd:
+  - migrate
+  hook:
+    after_commit_of: AS foreign_hook
+    run:
+    - CREATE INDEX ON :Other(z)

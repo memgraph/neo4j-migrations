@@ -1,0 +1,20 @@
+divergence: 'no Neo4j run: the hook blocks a revert DROP on Memgraph; D20 names the remaining node key part'
+steps:
+- exit: 1
+  history:
+  - version: '000'
+    checksum_local: true
+    repeated: 0
+  schema_normalized:
+  - - unique
+    - K
+    - - a
+      - b
+  data:
+    Dup:
+      count: 2
+      props:
+      - '{"u": 1}'
+      - '{"u": 1}'
+  lock: 0
+  output_contains: DROP CONSTRAINT ON (n:K) ASSERT n.a, n.b IS UNIQUE

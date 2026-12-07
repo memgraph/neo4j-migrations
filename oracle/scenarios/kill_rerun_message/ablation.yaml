@@ -1,0 +1,16 @@
+ablations:
+- why: stale lock ignored
+  step: 1
+  set:
+    exit: 0
+    lock: 0
+- why: leftover duplicate accepted
+  step: 2
+  set:
+    exit: 0
+- why: rerun after the manual drop incomplete
+  step: 3
+  schema_remove:
+  - - index
+    - D
+    - - q

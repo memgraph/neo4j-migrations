@@ -1,0 +1,28 @@
+note: 'state after a hard-killed run: stale lock and the first index of 001; delete the lock, rerun, drop the leftover, rerun'
+steps:
+- cmd:
+  - migrate
+- cmd:
+  - migrate
+  append:
+  - file: V001__two_indexes.cypher
+    text: 'CREATE INDEX d_p FOR (n:D) ON (n.p);
+
+      CREATE INDEX d_q FOR (n:D) ON (n.q);'
+  setup_neo4j:
+  - 'CREATE (:__Neo4jMigrationsLock {id: ''stale'', name: ''John Doe''})'
+  - CREATE INDEX d_p FOR (n:D) ON (n.p)
+  setup_memgraph:
+  - 'CREATE (:__Neo4jMigrationsLock {id: ''stale'', name: ''John Doe''})'
+  - CREATE INDEX ON :D(p)
+- cmd:
+  - migrate
+  setup:
+  - MATCH (l:__Neo4jMigrationsLock) DELETE l
+  output_contains: may be left over from an interrupted run of 001
+- cmd:
+  - migrate
+  setup_neo4j:
+  - DROP INDEX d_p
+  setup_memgraph:
+  - DROP INDEX ON :D(p)

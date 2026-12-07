@@ -1,0 +1,18 @@
+divergence: 'no Neo4j run: the foreign-session hook drives Memgraph only; expected = D5 (drop only own objects); an AlreadyExists statement created nothing (D2)'
+steps:
+- exit: 1
+  history:
+  - version: '000'
+    checksum_local: true
+    repeated: 0
+  schema_normalized:
+  - - index
+    - D
+    - - p
+  data:
+    Dup:
+      count: 2
+      props:
+      - '{"u": 1}'
+      - '{"u": 1}'
+  lock: 0

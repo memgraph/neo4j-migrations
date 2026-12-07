@@ -29,6 +29,10 @@ mutants:
     mutant: node key normalization removed from the comparator (compare.py --no-node-key-normalization)
     red: [node_key_create]
     runnable_from: m1  # lane --done m1; on master node_key_create is red already. --self-test covers it offline.
+  - id: 8
+    mutant: D2 diff skip off (an AlreadyExists statement's diff joins the created list)
+    red: [foreign_same_object]
+    runnable_from: s3
 # Exemptions off (scratch commits): only the scenarios that use the exemption change.
 exemptions:
   - exemption: Memgraph-form duplicate CREATE leniency (D2)
