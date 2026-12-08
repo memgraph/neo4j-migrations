@@ -1,0 +1,4 @@
+ablations:
+- why: remote catalog works
+  set:
+    exit: 0

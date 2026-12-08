@@ -252,6 +252,27 @@ public final class MigrationsCli implements Runnable {
 	}
 
 	/**
+	 * {@return true when --version-sort-order was given on the command line or in the
+	 * properties file; the option always has a value}
+	 */
+	boolean isVersionSortOrderExplicit() {
+		String option = "--version-sort-order";
+		if (this.commandSpec.commandLine().getParseResult().hasMatchedOption(option)) {
+			return true;
+		}
+		CommandLine.IDefaultValueProvider provider = this.commandSpec.defaultValueProvider();
+		if (provider == null) {
+			return false;
+		}
+		try {
+			return provider.defaultValue(this.commandSpec.findOption(option)) != null;
+		}
+		catch (Exception ex) {
+			return false;
+		}
+	}
+
+	/**
 	 * {@return the migrations config based on the required options}
 	 * @see #getConfig(boolean)
 	 */
@@ -422,6 +443,10 @@ public final class MigrationsCli implements Runnable {
 		Properties properties = new Properties();
 		for (CommandLine.Model.OptionSpec o : this.commandSpec.options()) {
 			if (OPTION_NAME_MAX_CONNECTION_POOL_SIZE.equals(o.longestName())) {
+				continue;
+			}
+			// A written default would count as the user's choice (isVersionSortOrderExplicit).
+			if ("--version-sort-order".equals(o.longestName()) && !isVersionSortOrderExplicit()) {
 				continue;
 			}
 			List<String> values = o.stringValues();

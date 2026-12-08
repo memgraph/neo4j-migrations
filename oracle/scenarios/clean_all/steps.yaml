@@ -1,0 +1,7 @@
+note: clean --all removes the history and the tool's own schema, keeps user schema and data
+steps:
+- cmd:
+  - migrate
+- cmd:
+  - clean
+  - all

@@ -1,0 +1,13 @@
+ablations:
+- why: both applied
+  set:
+    exit: 0
+  schema_add:
+  - - index
+    - BC
+    - - p
+  data_set:
+    BC:
+      count: 1
+      props:
+      - '{"p": 1}'

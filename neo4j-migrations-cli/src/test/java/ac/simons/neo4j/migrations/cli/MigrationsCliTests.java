@@ -370,6 +370,21 @@ class MigrationsCliTests {
 				.doesNotContainKey("max-connection-pool-size");
 		}
 
+		// init writes the options; the sort order only when the user chose one, so the
+		// file does not turn a default into an explicit choice.
+		@Test
+		void shouldWriteTheSortOrderOnlyWhenGiven() {
+			MigrationsCli cli = new MigrationsCli();
+			new CommandLine(cli).parseArgs("--package", "a");
+			assertThat(cli.toProperties()).doesNotContainKey("version-sort-order").containsEntry("package", "a");
+
+			MigrationsCli explicit = new MigrationsCli();
+			CommandLine commandLine = new CommandLine(explicit);
+			commandLine.setCaseInsensitiveEnumValuesAllowed(true);
+			commandLine.parseArgs("--version-sort-order", "LEXICOGRAPHIC");
+			assertThat(explicit.toProperties()).containsEntry("version-sort-order", "LEXICOGRAPHIC");
+		}
+
 		@Test
 		void shouldReadProperties() throws IOException {
 

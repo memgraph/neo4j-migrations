@@ -1,0 +1,4 @@
+note: data write, then DDL the classifier misses (trigger)
+steps:
+- cmd:
+  - migrate

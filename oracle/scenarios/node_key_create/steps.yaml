@@ -1,0 +1,4 @@
+note: single and composite node key
+steps:
+- cmd:
+  - migrate

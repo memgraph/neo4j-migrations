@@ -1,0 +1,8 @@
+ablations:
+- why: batched script reverted
+  data_set:
+    T: null
+  schema_remove:
+  - - index
+    - T
+    - - p

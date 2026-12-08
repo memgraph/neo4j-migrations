@@ -1,0 +1,8 @@
+note: 'IF NOT EXISTS on an existing index, a new index, then a failure: the existing index stays'
+steps:
+- cmd:
+  - migrate
+  setup_neo4j:
+  - CREATE INDEX p_old FOR (n:P) ON (n.p)
+  setup_memgraph:
+  - CREATE INDEX ON :P(p)

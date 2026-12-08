@@ -1,0 +1,15 @@
+ablations:
+- why: repair did not fix the checksum
+  step: 3
+  set:
+    history:
+    - - '001'
+      - false
+      - 0
+    - - '002'
+      - true
+      - 0
+- why: edited script accepted
+  step: 1
+  set:
+    exit: 0

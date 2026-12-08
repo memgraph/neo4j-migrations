@@ -1,0 +1,1 @@
+CREATE INDEX FOR (n:CA) ON (n.p);

@@ -1,0 +1,2 @@
+MATCH (n:RD) DELETE n;
+CREATE INDEX FOR (n:RD) ON (n.p);

@@ -1,0 +1,4 @@
+note: MERGE (read-write query) before DDL in one script; refused, nothing applied
+steps:
+- cmd:
+  - migrate

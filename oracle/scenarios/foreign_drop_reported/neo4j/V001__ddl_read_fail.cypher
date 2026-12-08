@@ -1,0 +1,3 @@
+CREATE INDEX FOR (n:D) ON (n.p);
+MATCH (n:D) RETURN count(n) AS foreign_hook;
+CREATE CONSTRAINT FOR (n:Dup) REQUIRE n.u IS UNIQUE;

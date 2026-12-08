@@ -1,0 +1,10 @@
+note: another session drops an existing index during the script; reported, not restored
+steps:
+- cmd:
+  - migrate
+  setup:
+  - CREATE INDEX ON :Other(z)
+  hook:
+    after_commit_of: AS foreign_hook
+    run:
+    - DROP INDEX ON :Other(z)

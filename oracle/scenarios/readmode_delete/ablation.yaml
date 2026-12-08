@@ -1,0 +1,11 @@
+ablations:
+- why: both applied
+  set:
+    exit: 0
+    history: [['001', true, 0]]
+  schema_add: [[index, RD, [p]]]
+  data_set:
+    RD: null
+- why: data deleted
+  data_set:
+    RD: null

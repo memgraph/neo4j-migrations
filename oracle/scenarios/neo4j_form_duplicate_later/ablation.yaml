@@ -1,0 +1,5 @@
+ablations:
+- why: duplicate treated as no-op
+  set:
+    exit: 0
+    history: [['001', true, 0], ['002', true, 0]]

@@ -1,0 +1,3 @@
+DROP INDEX ON :A(p);
+CREATE INDEX ON :B(q);
+CREATE (:X);

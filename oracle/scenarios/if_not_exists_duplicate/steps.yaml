@@ -1,0 +1,4 @@
+note: Neo4j-form duplicate with IF NOT EXISTS is a no-op
+steps:
+- cmd:
+  - migrate

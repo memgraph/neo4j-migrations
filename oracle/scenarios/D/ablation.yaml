@@ -1,0 +1,16 @@
+ablations:
+- why: changed repeatable not re-applied
+  step: 2
+  set:
+    history:
+    - - '001'
+      - true
+      - 0
+    - - '010'
+      - false
+      - 0
+  data_set:
+    D:
+      count: 1
+      props:
+      - '{"v": 1}'

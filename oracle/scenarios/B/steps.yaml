@@ -1,0 +1,4 @@
+note: DDL mixed with a data write, no batching
+steps:
+- cmd:
+  - migrate

@@ -1,0 +1,6 @@
+ablations:
+- why: first index left (half-applied)
+  schema_add:
+  - - index
+    - A
+    - - p

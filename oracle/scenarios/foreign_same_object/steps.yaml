@@ -1,0 +1,8 @@
+note: another session creates the same index just before the script's IF NOT EXISTS CREATE; it stays (D2 skip)
+steps:
+- cmd:
+  - migrate
+  hook:
+    before: CREATE INDEX d_p IF NOT EXISTS
+    run:
+    - CREATE INDEX ON :D(p)

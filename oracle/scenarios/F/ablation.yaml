@@ -1,0 +1,13 @@
+ablations:
+- why: one duplicate applied
+  set:
+    exit: 0
+    history:
+    - - '001'
+      - true
+      - 0
+  data_set:
+    F:
+      count: 1
+      props:
+      - '{"v": 1}'

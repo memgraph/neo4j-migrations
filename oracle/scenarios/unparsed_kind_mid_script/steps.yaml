@@ -1,0 +1,4 @@
+note: a Neo4j 5 spelling Memgraph does not parse, between two indexes; the script fails and is reverted (D4)
+steps:
+- cmd:
+  - migrate

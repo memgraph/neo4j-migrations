@@ -1,0 +1,4 @@
+note: a trigger (Memgraph-only), then DDL; refused with D4 before anything runs
+steps:
+- cmd:
+  - migrate

@@ -1,0 +1,5 @@
+note: 'a migration drops an index of an earlier migration, then fails: the drop is reported as the migration''s, not restored'
+steps:
+- cmd:
+  - migrate
+  output_contains: 'Dropped by the migration, not restored: index :A(p).'

@@ -1,0 +1,11 @@
+ablations:
+- why: nothing reverted
+  schema_add:
+  - - unique
+    - K
+    - - a
+- why: failed DROP reported as done
+  schema_remove:
+  - - exists
+    - K
+    - - b

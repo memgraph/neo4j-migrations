@@ -1,0 +1,6 @@
+ablations:
+- why: unique_single left
+  schema_add:
+  - - unique
+    - R
+    - - u

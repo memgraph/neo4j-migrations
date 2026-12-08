@@ -1,0 +1,7 @@
+note: two constraints, then a failure; another session blocks the first revert DROP through its retries (D33)
+steps:
+- cmd:
+  - migrate
+  timeout: 180
+  hook:
+    hold_tx_from: ASSERT EXISTS (n.b)

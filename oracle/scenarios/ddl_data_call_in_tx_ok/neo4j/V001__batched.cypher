@@ -1,0 +1,2 @@
+CREATE INDEX FOR (n:T) ON (n.p);
+UNWIND range(1, 3) AS i CALL (i) { CREATE (:T {p: i}) } IN TRANSACTIONS OF 2 ROWS;

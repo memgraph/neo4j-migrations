@@ -1,0 +1,5 @@
+ablations:
+- why: duplicate fails
+  set:
+    exit: 1
+    history: []

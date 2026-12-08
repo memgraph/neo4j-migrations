@@ -1,0 +1,7 @@
+divergence: Memgraph does not parse the Neo4j 5 POINT INDEX spelling (native plan); Neo4j creates all three; the fork fails the script and reverts it (D4)
+steps:
+- exit: 1
+  history: []
+  schema_normalized: []
+  data: {}
+  lock: 0

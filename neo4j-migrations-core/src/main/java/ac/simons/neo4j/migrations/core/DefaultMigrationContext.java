@@ -35,6 +35,7 @@ import org.neo4j.driver.Result;
 import org.neo4j.driver.Session;
 import org.neo4j.driver.SessionConfig;
 import org.neo4j.driver.TransactionCallback;
+import org.neo4j.driver.Value;
 import org.neo4j.driver.exceptions.ClientException;
 import org.neo4j.driver.summary.DatabaseInfo;
 import org.neo4j.driver.summary.Notification;
@@ -169,17 +170,25 @@ final class DefaultMigrationContext implements MigrationContext {
 	// We cannot jump on GQL codes here easily, given we want to keep support for 4.4 and
 	// older
 	// servers. They don't have those error codes, and the method would just blow up.
+	// Returns null on Memgraph: it names itself in the Bolt agent unless
+	// --bolt-server-name-for-init overrides it, and its error codes start with "Memgraph.".
 	@SuppressWarnings("deprecation")
-	private boolean hasDbmsProcedures() {
+	private @Nullable Boolean hasDbmsProcedures() {
 
 		try (Session session = this.getSchemaSession()) {
 			ResultSummary consume = session.run("EXPLAIN CALL dbms.procedures() YIELD name RETURN count(*)").consume();
+			if (consume.server().agent().contains("Memgraph")) {
+				return null;
+			}
 			return consume.notifications()
 				.stream()
 				.map(Notification::code)
 				.noneMatch(Neo4jCodes.FEATURE_DEPRECATION_WARNING::equals);
 		}
 		catch (ClientException ex) {
+			if (ex.code() != null && ex.code().startsWith("Memgraph.")) {
+				return null;
+			}
 			if (Neo4jCodes.PROCEDURE_NOT_FOUND.equals(ex.code())) {
 				return false;
 			}
@@ -187,10 +196,28 @@ final class DefaultMigrationContext implements MigrationContext {
 		}
 	}
 
+	private ConnectionDetails getMemgraphConnectionDetails() {
+		try (Session session = this.getSchemaSession()) {
+			// SHOW statements are auto-commit only on Memgraph.
+			String version = session.run("SHOW VERSION").single().get(0).asString();
+			Value user = session.run("SHOW CURRENT USER").single().get(0);
+			String database = session.run("SHOW DATABASE").single().get(0).asString();
+			ServerInfo serverInfo = session.run("RETURN 1").consume().server();
+			String targetDatabase = getConfig().getMigrationTargetIn(this).orElse(database);
+			return ConnectionDetails.of(serverInfo.address(), HBD.MEMGRAPH_PREFIX + version, "community",
+					user.isNull() ? "anonymous" : user.asString(), targetDatabase, database, "memgraph");
+		}
+	}
+
 	private ConnectionDetails getConnectionDetails0() {
 
+		Boolean dbmsProcedures = hasDbmsProcedures();
+		if (dbmsProcedures == null) {
+			return getMemgraphConnectionDetails();
+		}
+
 		TransactionCallback<ExtendedResultSummary> extendedResultSummaryTransactionWork;
-		if (hasDbmsProcedures()) {
+		if (dbmsProcedures) {
 			extendedResultSummaryTransactionWork = tx -> {
 				Result result = tx.run("""
 						CALL dbms.procedures() YIELD name

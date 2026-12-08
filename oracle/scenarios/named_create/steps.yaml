@@ -1,0 +1,4 @@
+note: 'named CREATE: the object is created, the name is ignored'
+steps:
+- cmd:
+  - migrate

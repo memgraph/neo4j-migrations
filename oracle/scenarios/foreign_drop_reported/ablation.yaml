@@ -1,0 +1,11 @@
+ablations:
+- why: foreign drop restored
+  schema_add:
+  - - index
+    - Other
+    - - z
+- why: script index left
+  schema_add:
+  - - index
+    - D
+    - - p

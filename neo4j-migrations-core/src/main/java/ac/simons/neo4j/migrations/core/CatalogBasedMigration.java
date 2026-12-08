@@ -426,7 +426,8 @@ final class CatalogBasedMigration implements MigrationWithPreconditions {
 
 		try {
 			OperationContext operationContext = new OperationContext(neo4jVersion, neo4jEdition,
-					(VersionedCatalog) globalCatalog, context.getConfig(), context::getSession);
+					(VersionedCatalog) globalCatalog, context.getConfig(), context::getSession,
+					HBD.isMemgraph(context.getConnectionDetails()));
 
 			Counters counters = this.operations.stream()
 				.map(op -> op.execute(operationContext))
@@ -754,7 +755,12 @@ final class CatalogBasedMigration implements MigrationWithPreconditions {
 	}
 
 	record OperationContext(Neo4jVersion version, Neo4jEdition edition, VersionedCatalog catalog,
-			MigrationsConfig config, Supplier<Session> sessionSupplier) {
+			MigrationsConfig config, Supplier<Session> sessionSupplier, boolean memgraph) {
+
+		OperationContext(Neo4jVersion version, Neo4jEdition edition, VersionedCatalog catalog,
+				MigrationsConfig config, Supplier<Session> sessionSupplier) {
+			this(version, edition, catalog, config, sessionSupplier, false);
+		}
 	}
 
 	/**
@@ -1013,10 +1019,14 @@ final class CatalogBasedMigration implements MigrationWithPreconditions {
 				CatalogItem<?> item = getRequiredItem(context.catalog);
 				Renderer<CatalogItem<?>> renderer = Renderer.get(Renderer.Format.CYPHER, item);
 				RenderConfig config = RenderConfig.drop()
-					.idempotent(this.idempotent)
+					.idempotent(this.idempotent && !context.memgraph)
 					.forVersionAndEdition(context.version, context.edition)
 					.withAdditionalOptions(context.config().getConstraintRenderingOptions());
 
+				if (context.memgraph) {
+					// Memgraph drops by definition only, and its drop is idempotent.
+					return schemaCounters(queryRunner.run(renderer.render(item, config.ignoreName())).consume().counters());
+				}
 				if (this.idempotent && !context.version.hasIdempotentOperations()) {
 					config = config.ignoreName();
 					return drop(context, item, queryRunner, renderer, config, true);

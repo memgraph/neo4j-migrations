@@ -1,0 +1,11 @@
+ablations:
+- why: existence part missing
+  schema_remove:
+  - - exists
+    - K2
+    - - b
+- why: unique part missing
+  schema_remove:
+  - - unique
+    - K
+    - - a

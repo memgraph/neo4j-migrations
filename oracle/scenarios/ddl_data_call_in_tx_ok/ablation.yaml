@@ -1,0 +1,11 @@
+ablations:
+- why: batched script refused
+  set:
+    exit: 1
+    history: []
+  data_set:
+    T: null
+  schema_remove:
+  - - index
+    - T
+    - - p

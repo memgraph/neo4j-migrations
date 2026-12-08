@@ -1,0 +1,4 @@
+note: two local scripts with the same version
+steps:
+- cmd:
+  - migrate

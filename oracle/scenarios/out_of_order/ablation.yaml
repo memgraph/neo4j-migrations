@@ -1,0 +1,17 @@
+ablations:
+- why: out-of-order script ignored
+  step: 1
+  set:
+    history:
+    - - '001'
+      - true
+      - 0
+    - - '003'
+      - true
+      - 0
+  data_set:
+    OO:
+      count: 2
+      props:
+      - '{"v": 1}'
+      - '{"v": 3}'

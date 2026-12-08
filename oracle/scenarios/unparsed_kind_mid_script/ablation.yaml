@@ -1,0 +1,20 @@
+ablations:
+- why: first index left
+  schema_add:
+  - - index
+    - U
+    - - p
+- why: Neo4j outcome
+  set:
+    exit: 0
+    history:
+    - - '001'
+      - true
+      - 0
+  schema_add:
+  - - index
+    - U
+    - - p
+  - - index
+    - U
+    - - q

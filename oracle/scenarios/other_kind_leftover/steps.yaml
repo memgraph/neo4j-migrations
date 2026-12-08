@@ -1,0 +1,4 @@
+note: a kind outside D30 (label index) and a D30 kind, then a failing statement
+steps:
+- cmd:
+  - migrate

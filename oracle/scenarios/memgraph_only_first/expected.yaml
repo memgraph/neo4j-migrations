@@ -1,0 +1,7 @@
+divergence: 'Neo4j has no CREATE TRIGGER; a Memgraph-only statement in a script with DDL is refused (D4)'
+steps:
+- exit: 1
+  history: []
+  schema_normalized: []
+  data: {}
+  lock: 0

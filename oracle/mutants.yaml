@@ -1,0 +1,45 @@
+# Oracle validation (plan §9): each mutant is a scratch commit (or switch) on the slice that adds the code it breaks;
+# the named scenarios must go red. Run before the oracle gates S2, and again when the code changes.
+mutants:
+  - id: 1
+    mutant: revert disabled (created objects not dropped on failure)
+    red: [A2]
+    runnable_from: s3
+  - id: 2
+    mutant: read mode disabled for non-DDL statements in a DDL script
+    red: [readmode_set, readmode_merge, readmode_delete]
+    runnable_from: s2
+  - id: 3
+    mutant: D2 check disabled (Neo4j-form duplicate CREATE passes)
+    red: [neo4j_form_duplicate_later]
+    runnable_from: s2
+  - id: 4
+    mutant: D28 routing removed (batched scripts take the revert path)
+    red: [ddl_data_call_in_tx_ok, ddl_data_call_in_tx_fail]
+    runnable_from: s2
+  - id: 5
+    mutant: D29 restart removed (multicommand rejection reruns per statement)
+    red: [B_trigger]
+    runnable_from: s2
+  - id: 6
+    mutant: per-statement diff replaced by one diff per script
+    red: [foreign_create_during_script]
+    runnable_from: s3
+  - id: 7
+    mutant: node key normalization removed from the comparator (compare.py --no-node-key-normalization)
+    red: [node_key_create]
+    runnable_from: m1  # lane --done m1; on master node_key_create is red already. --self-test covers it offline.
+  - id: 8
+    mutant: D2 diff skip off (an AlreadyExists statement's diff joins the created list)
+    red: [foreign_same_object]
+    runnable_from: s3
+# Exemptions off (scratch commits): only the scenarios that use the exemption change.
+exemptions:
+  - exemption: Memgraph-form duplicate CREATE leniency (D2)
+    red: [memgraph_form_duplicate]
+    runnable_from: s2
+  - exemption: IF NOT EXISTS exemption (D2)
+    red: [if_not_exists_duplicate]
+    runnable_from: s2
+# Replayed bugs: today's fork (memgraph-dialect @ 0542e2f40d) is the mutant; S1's red run is this replay.
+replayed: [A2, B, C, B_trigger]

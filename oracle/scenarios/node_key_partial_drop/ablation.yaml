@@ -1,0 +1,15 @@
+ablations:
+- why: all parts left
+  schema_add:
+  - - exists
+    - K
+    - - a
+  - - exists
+    - K
+    - - b
+- why: all parts gone
+  schema_remove:
+  - - unique
+    - K
+    - - a
+      - b

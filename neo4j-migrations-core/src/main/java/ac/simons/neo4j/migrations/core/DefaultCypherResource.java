@@ -50,6 +50,7 @@ import org.neo4j.driver.Session;
 import org.neo4j.driver.SessionConfig;
 import org.neo4j.driver.SimpleQueryRunner;
 import org.neo4j.driver.TransactionConfig;
+import org.neo4j.driver.exceptions.Neo4jException;
 import org.neo4j.driver.summary.ResultSummary;
 import org.neo4j.driver.summary.SummaryCounters;
 
@@ -197,8 +198,15 @@ final class DefaultCypherResource implements CypherResource {
 		return Optional.empty();
 	}
 
+	/**
+	 * Runs the statements of a script or callback.
+	 * @param cypherResource the statements
+	 * @param context the migration context
+	 * @param sessionCustomizer session settings
+	 * @param subject the migration or callback the script belongs to, for error messages
+	 */
 	static void executeIn(CypherResource cypherResource, MigrationContext context,
-			UnaryOperator<SessionConfig.Builder> sessionCustomizer) {
+			UnaryOperator<SessionConfig.Builder> sessionCustomizer, MemgraphStatements.Subject subject) {
 
 		List<String> executableStatements = cypherResource.getExecutableStatements();
 		Map<String, String> placeholders = context.getConfig().getPlaceholders();
@@ -217,8 +225,10 @@ final class DefaultCypherResource implements CypherResource {
 
 				List<String> statementsForDatabase = databaseAndStatements.statements();
 
+				boolean memgraph = HBD.isMemgraph(context.getConnectionDetails());
 				var statementsNeedingImplicitTransactions = statementsForDatabase.stream()
-					.filter(statement -> getTransactionMode(statement) == TransactionMode.IMPLICIT)
+					.filter(statement -> getTransactionMode(statement) == TransactionMode.IMPLICIT
+							|| memgraph && MemgraphStatements.isSchema(statement))
 					.collect(Collectors.toSet());
 
 				int numberOfStatements;
@@ -227,14 +237,18 @@ final class DefaultCypherResource implements CypherResource {
 					.map(TransactionConfig.builder()::withTimeout)
 					.orElse(TransactionConfig.builder().withDefaultTimeout())
 					.build();
-				if (transactionMode == MigrationsConfig.TransactionMode.PER_STATEMENT
+				if (memgraph && transactionMode == MigrationsConfig.TransactionMode.PER_MIGRATION) {
+					numberOfStatements = executeOnMemgraph(subject, session, transactionConfig,
+							context.getConfig().getCypherVersion(), statementsForDatabase);
+				}
+				else if (transactionMode == MigrationsConfig.TransactionMode.PER_STATEMENT
 						|| !statementsNeedingImplicitTransactions.isEmpty()) {
 
 					LOGGER.log(Level.FINE, "Executing statements contained in script \"{0}\" in separate transactions",
 							cypherResource.getIdentifier());
 					numberOfStatements = executeInSeparateTransactions(session, transactionConfig,
 							context.getConfig().getCypherVersion(), statementsForDatabase,
-							statementsNeedingImplicitTransactions);
+							statementsNeedingImplicitTransactions, memgraph);
 
 				}
 				else if (transactionMode == MigrationsConfig.TransactionMode.PER_MIGRATION) {
@@ -261,22 +275,73 @@ final class DefaultCypherResource implements CypherResource {
 		});
 	}
 
+	/**
+	 * Memgraph, PER_MIGRATION. Phase 1 routes: a batched statement keeps the upstream
+	 * per-statement path; a script without schema statements runs in one transaction,
+	 * and if Memgraph refuses a statement there (rolled back before it ran), the whole
+	 * script restarts in phase 2. Phase 2 runs schema statements in auto-commit and every
+	 * other statement in a read transaction, so a data write is refused before it runs.
+	 */
+	private static int executeOnMemgraph(MemgraphStatements.Subject subject, Session session, TransactionConfig transactionConfig,
+			CypherVersion cypherVersion, List<String> statements) {
+
+		if (statements.stream().anyMatch(MemgraphStatements::isBatched)) {
+			Set<String> implicit = statements.stream()
+				.filter(s -> MemgraphStatements.isBatched(s) || MemgraphStatements.isSchema(s))
+				.collect(Collectors.toSet());
+			return executeInSeparateTransactions(session, transactionConfig, cypherVersion, statements, implicit,
+					true);
+		}
+		if (statements.stream().noneMatch(MemgraphStatements::isSchema)) {
+			try {
+				Counters c = Counters.empty();
+				int cnt = session.executeWrite(t -> {
+					statements.forEach(statement -> c.add(run(cypherVersion, t, statement)));
+					return statements.size();
+				}, transactionConfig);
+				HBD.vladimirAndEstragonMayWait(session, c);
+				return cnt;
+			}
+			catch (Neo4jException ex) {
+				if (!HBD.isMemgraphAutoCommitOnly(ex)) {
+					throw ex;
+				}
+				LOGGER.log(Level.FINE, "Memgraph refused a statement in one transaction, restarting: {0}",
+						ex.getMessage());
+			}
+		}
+		return new MemgraphSchemaScript(subject, session, transactionConfig, cypherVersion).execute(statements);
+	}
+
 	private static int executeInSeparateTransactions(Session session, TransactionConfig transactionConfig,
 			CypherVersion cypherVersion, List<String> executableStatements,
-			Set<String> statementsNeedingImplicitTransactions) {
+			Set<String> statementsNeedingImplicitTransactions, boolean memgraph) {
 
 		int numberOfStatements = 0;
 		Counters counters = Counters.empty();
 		for (String statement : executableStatements) {
 			if (statementsNeedingImplicitTransactions.contains(statement)) {
 				++numberOfStatements;
-				run(cypherVersion, session, statement);
+				if (memgraph) {
+					HBD.retryOnMemgraphStorageAccess(() -> run(cypherVersion, session, statement));
+				}
+				else {
+					run(cypherVersion, session, statement);
+				}
+				continue;
 			}
-			else {
+			try {
 				numberOfStatements += session.executeWrite(t -> {
 					run(cypherVersion, t, statement);
 					return 1;
 				}, transactionConfig);
+			}
+			catch (Neo4jException ex) {
+				if (!(memgraph && HBD.isMemgraphAutoCommitOnly(ex))) {
+					throw ex;
+				}
+				++numberOfStatements;
+				HBD.retryOnMemgraphStorageAccess(() -> run(cypherVersion, session, statement));
 			}
 		}
 		HBD.vladimirAndEstragonMayWait(session, counters);
@@ -366,6 +431,10 @@ final class DefaultCypherResource implements CypherResource {
 	}
 
 	static Counters run(CypherVersion cypherVersion, SimpleQueryRunner runner, String statement) {
+		return Counters.of(runForSummary(cypherVersion, runner, statement).counters());
+	}
+
+	static ResultSummary runForSummary(CypherVersion cypherVersion, SimpleQueryRunner runner, String statement) {
 
 		var finalStatement = statement;
 		if (cypherVersion != CypherVersion.DATABASE_DEFAULT) {
@@ -383,7 +452,7 @@ final class DefaultCypherResource implements CypherResource {
 							c.indexesAdded(), c.indexesRemoved(), c.constraintsAdded(), c.constraintsRemoved() });
 		}
 
-		return Counters.of(c);
+		return resultSummary;
 	}
 
 	@Override

@@ -1,0 +1,7 @@
+note: node key, then a failure; another session blocks the DROP of the unique part through its retries
+steps:
+- cmd:
+  - migrate
+  timeout: 180
+  hook:
+    hold_tx_from: DROP CONSTRAINT ON (n:K) ASSERT n.a, n.b IS UNIQUE

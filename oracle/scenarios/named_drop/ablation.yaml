@@ -1,0 +1,8 @@
+ablations:
+- why: index dropped
+  set:
+    exit: 0
+  schema_remove:
+  - - index
+    - ND
+    - - p

@@ -1,0 +1,4 @@
+note: version and query preconditions
+steps:
+- cmd:
+  - migrate

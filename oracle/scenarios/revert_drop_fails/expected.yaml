@@ -1,0 +1,19 @@
+divergence: 'no Neo4j run: the hook blocks a revert DROP on Memgraph; the revert continues and D20 names the leftover'
+steps:
+- exit: 1
+  history:
+  - version: '000'
+    checksum_local: true
+    repeated: 0
+  schema_normalized:
+  - - exists
+    - K
+    - - b
+  data:
+    Dup:
+      count: 2
+      props:
+      - '{"u": 1}'
+      - '{"u": 1}'
+  lock: 0
+  output_contains: DROP CONSTRAINT ON (n:K) ASSERT EXISTS (n.b)

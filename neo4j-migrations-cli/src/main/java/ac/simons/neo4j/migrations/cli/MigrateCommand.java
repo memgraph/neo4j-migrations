@@ -20,6 +20,7 @@ import java.util.logging.Level;
 
 import ac.simons.neo4j.migrations.core.MigrationVersion;
 import ac.simons.neo4j.migrations.core.Migrations;
+import ac.simons.neo4j.migrations.core.MigrationsException;
 import picocli.CommandLine.Command;
 import picocli.CommandLine.ParentCommand;
 
@@ -45,6 +46,11 @@ final class MigrateCommand extends ConnectedCommand {
 	@Override
 	Integer withMigrations(Migrations migrations) {
 
+		migrations.getVersionOrderConflict()
+			.filter(conflict -> !this.parent.isVersionSortOrderExplicit())
+			.ifPresent(conflict -> {
+				throw new MigrationsException(conflict);
+			});
 		Optional<MigrationVersion> lastAppliedMigration = migrations.apply();
 		lastAppliedMigration.ifPresentOrElse(
 				v -> MigrationsCli.LOGGER.log(Level.INFO, "Database migrated to version {0}.", v.getValue()),

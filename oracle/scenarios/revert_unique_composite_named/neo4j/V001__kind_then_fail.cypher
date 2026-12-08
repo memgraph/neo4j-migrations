@@ -1,0 +1,2 @@
+CREATE CONSTRAINT r_unique_composite FOR (n:R) REQUIRE (n.u, n.v) IS UNIQUE;
+CREATE CONSTRAINT FOR (n:Dup) REQUIRE n.u IS UNIQUE;

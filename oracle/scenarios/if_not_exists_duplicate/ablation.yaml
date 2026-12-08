@@ -1,0 +1,12 @@
+ablations:
+- why: IF NOT EXISTS duplicate fails
+  set:
+    exit: 1
+    history: []
+  schema_remove:
+  - - index
+    - I
+    - - p
+  - - unique
+    - I
+    - - u

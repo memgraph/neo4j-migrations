@@ -1,0 +1,11 @@
+ablations:
+- why: D30 index left
+  schema_add:
+  - - index
+    - R
+    - - p
+- why: leftover silently gone
+  schema_remove:
+  - - label_index
+    - O
+    - []

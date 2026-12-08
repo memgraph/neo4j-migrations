@@ -15,6 +15,7 @@
  */
 package ac.simons.neo4j.migrations.core;
 
+import java.time.Duration;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
@@ -27,6 +28,8 @@ import org.jspecify.annotations.Nullable;
 import org.neo4j.driver.Session;
 import org.neo4j.driver.exceptions.ClientException;
 import org.neo4j.driver.exceptions.Neo4jException;
+import org.neo4j.driver.exceptions.TransientException;
+import org.neo4j.driver.summary.SummaryCounters;
 
 /**
  * Some utilities to deal with Neo4j quirks. Stay away, here be dragons.
@@ -36,7 +39,78 @@ import org.neo4j.driver.exceptions.Neo4jException;
  */
 final class HBD {
 
+	/**
+	 * How long a statement waits for storage access before its error is thrown.
+	 */
+	static final Duration STORAGE_ACCESS_MAX_WAIT = Duration.ofSeconds(30);
+
 	private HBD() {
+	}
+
+	static final String MEMGRAPH_PREFIX = "Memgraph/";
+
+	static boolean isMemgraph(ConnectionDetails connectionDetails) {
+		return connectionDetails.getServerVersion() != null
+				&& connectionDetails.getServerVersion().startsWith(MEMGRAPH_PREFIX);
+	}
+
+	/**
+	 * Memgraph rejects schema, trigger, enum, TTL and similar statements in explicit
+	 * transactions before it executes them, so such a statement can be retried in an
+	 * auto-commit transaction.
+	 * @param ex the exception to check
+	 * @return {@literal true} if Memgraph refused the statement only because it ran in an
+	 * explicit transaction
+	 */
+	static boolean isMemgraphAutoCommitOnly(Neo4jException ex) {
+		return ex.code() != null && ex.code().startsWith("Memgraph.") && ex.getMessage() != null
+				&& ex.getMessage().contains("is not allowed in multicommand transactions");
+	}
+
+	/**
+	 * Runs a single schema statement: in a transaction function on Neo4j, in an
+	 * auto-commit transaction on Memgraph.
+	 */
+	static SummaryCounters runSchemaStatement(ConnectionDetails connectionDetails, Session session,
+			String statement) {
+		if (isMemgraph(connectionDetails)) {
+			return retryOnMemgraphStorageAccess(() -> session.run(statement).consume().counters());
+		}
+		return session.executeWrite(tx -> tx.run(statement).consume().counters());
+	}
+
+	/**
+	 * Memgraph refuses a schema statement with a transient error, before running it, when
+	 * it cannot get storage access within {@code storage.access_timeout_sec}. Transaction
+	 * functions retry this on their own; auto-commit statements must retry here.
+	 */
+	static <T> T retryOnMemgraphStorageAccess(Supplier<T> work) {
+		return retryOnMemgraphStorageAccess(work, STORAGE_ACCESS_MAX_WAIT);
+	}
+
+	static <T> T retryOnMemgraphStorageAccess(Supplier<T> work, Duration maxWait) {
+		long deadline = System.nanoTime() + maxWait.toNanos();
+		long delay = 100;
+		while (true) {
+			try {
+				return work.get();
+			}
+			catch (TransientException ex) {
+				boolean noAccess = ex.getMessage() != null && ex.getMessage().contains("access to the storage");
+				if (!noAccess || System.nanoTime() > deadline) {
+					throw ex;
+				}
+				Migrations.LOGGER.log(Level.FINE, "Waiting for storage access: {0}", ex.getMessage());
+				try {
+					Thread.sleep(delay);
+				}
+				catch (InterruptedException ie) {
+					Thread.currentThread().interrupt();
+					throw ex;
+				}
+				delay = Math.min(delay * 2, 2000);
+			}
+		}
 	}
 
 	static boolean is4xSeries(ConnectionDetails connectionDetails) {
@@ -48,6 +122,9 @@ final class HBD {
 
 		if (connectionDetails.getServerVersion() == null) {
 			return false;
+		}
+		if (isMemgraph(connectionDetails)) {
+			return true;
 		}
 
 		Neo4jVersionComparator versionComparator = new Neo4jVersionComparator();
@@ -66,7 +143,7 @@ final class HBD {
 		finalStatement = statement.replace("$name ", replacement);
 
 		try {
-			return session.executeWrite(tx -> tx.run(finalStatement).consume().counters().constraintsAdded());
+			return runSchemaStatement(connectionDetails, session, finalStatement).constraintsAdded();
 		}
 		catch (Neo4jException ex) {
 			var expectedMessages = Set.of("Invalid constraint syntax, ON and ASSERT should not be used",
@@ -100,7 +177,7 @@ final class HBD {
 		}
 
 		try {
-			return session.executeWrite(tx -> tx.run(finalStatement).consume().counters().constraintsRemoved());
+			return runSchemaStatement(connectionDetails, session, finalStatement).constraintsRemoved();
 		}
 		catch (Neo4jException ex) {
 			if (!Neo4jCodes.CONSTRAINT_DROP_FAILED.equals(ex.code())) {

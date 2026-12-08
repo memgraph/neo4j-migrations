@@ -1,0 +1,7 @@
+ablations:
+- why: unique_composite left
+  schema_add:
+  - - unique
+    - R
+    - - u
+      - v

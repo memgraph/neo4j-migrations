@@ -1,0 +1,13 @@
+divergence: 'no Neo4j counterpart: Neo4j 5 has no unnamed DROP; on Memgraph the revert never drops an object that existed before the migration'
+steps:
+- exit: 1
+  history:
+  - version: '001'
+    checksum_local: true
+    repeated: 0
+  schema_normalized:
+  - - index
+    - A
+    - - x
+  data: {}
+  lock: 0

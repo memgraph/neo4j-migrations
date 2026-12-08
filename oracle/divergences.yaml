@@ -1,0 +1,26 @@
+# Known divergences from Neo4j (plan §2). Scenarios with a hand-written expected.yaml carry the reason there too.
+divergences:
+  - case: Memgraph-form duplicate CREATE
+    memgraph: no-op + warning (Memgraph forms have no IF NOT EXISTS)
+    scenario: memgraph_form_duplicate
+  - case: DROP of a missing object
+    memgraph: Memgraph's result (no-op for most kinds; error for typed constraints and triggers), D22
+    scenario: none (the target migrations have no DROP)
+  - case: named DROP
+    memgraph: parse error; Neo4j drops the object
+    scenario: named_drop
+  - case: CREATE reusing an existing name with a different definition
+    memgraph: creates it (names ignored); Neo4j fails
+    scenario: none (native plan)
+  - case: names
+    memgraph: SHOW has no name column; IndexConstraintNameIgnored on every named CREATE
+    scenario: named_create (identity excludes the name)
+  - case: kinds outside D30 among DDL
+    memgraph: allowed; stay after a failure, named; no Neo4j counterpart
+    scenario: other_kind_leftover
+  - case: Memgraph-only DDL (trigger) after a data write
+    memgraph: refused like DDL mixed with data; no Neo4j counterpart
+    scenario: B_trigger
+  - case: remote catalog
+    memgraph: fails on SHOW ... YIELD (out of scope)
+    scenario: out_show_catalog_remote

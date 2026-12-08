@@ -1,0 +1,14 @@
+divergence: "Memgraph has no DROP INDEX <name> (parse error); Neo4j drops the index (\xA72)"
+steps:
+- exit: 1
+  history:
+  - version: '001'
+    checksum_local: true
+    repeated: 0
+  schema_normalized:
+  - - index
+    - ND
+    - - p
+  data: {}
+  lock: 0
+  output_contains: mismatched input 'nd_idx'

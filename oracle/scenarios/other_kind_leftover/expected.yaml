@@ -1,0 +1,18 @@
+divergence: "no Neo4j counterpart: kinds outside D30 stay after a failure, named (\xA72)"
+steps:
+- exit: 1
+  history:
+  - version: '000'
+    checksum_local: true
+    repeated: 0
+  schema_normalized:
+  - - label_index
+    - O
+    - []
+  data:
+    Dup:
+      count: 2
+      props:
+      - '{"u": 1}'
+      - '{"u": 1}'
+  lock: 0

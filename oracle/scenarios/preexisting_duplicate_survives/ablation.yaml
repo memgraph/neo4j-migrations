@@ -1,0 +1,11 @@
+ablations:
+- why: pre-existing index dropped
+  schema_remove:
+  - - index
+    - P
+    - - p
+- why: script index left
+  schema_add:
+  - - index
+    - Q
+    - - q

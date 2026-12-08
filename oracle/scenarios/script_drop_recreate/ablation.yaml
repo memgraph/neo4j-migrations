@@ -1,0 +1,11 @@
+ablations:
+- why: the revert dropped the earlier migration's index
+  schema_remove:
+  - - index
+    - A
+    - - x
+- why: the migration's own index left
+  schema_add:
+  - - index
+    - B
+    - - y

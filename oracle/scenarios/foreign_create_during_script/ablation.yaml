@@ -1,0 +1,11 @@
+ablations:
+- why: foreign index dropped (one diff per script)
+  schema_remove:
+  - - index
+    - Other
+    - - z
+- why: script index left
+  schema_add:
+  - - index
+    - D
+    - - p

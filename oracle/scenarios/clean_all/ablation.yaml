@@ -1,0 +1,17 @@
+ablations:
+- why: clean did nothing
+  step: 1
+  set:
+    history:
+    - - '001'
+      - true
+      - 0
+    - - '002'
+      - true
+      - 0
+- why: clean dropped user schema
+  step: 1
+  schema_remove:
+  - - index
+    - CA
+    - - p

@@ -1,0 +1,10 @@
+divergence: 'no Neo4j counterpart: Neo4j 5 has no unnamed DROP; the revert is drop-only, so the dropped index is reported, not re-created'
+steps:
+- exit: 1
+  history:
+  - version: '001'
+    checksum_local: true
+    repeated: 0
+  schema_normalized: []
+  data: {}
+  lock: 0

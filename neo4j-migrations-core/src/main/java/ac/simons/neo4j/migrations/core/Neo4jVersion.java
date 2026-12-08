@@ -124,6 +124,10 @@ public enum Neo4jVersion {
 		if (value == null) {
 			return UNDEFINED;
 		}
+		else if (value.startsWith(HBD.MEMGRAPH_PREFIX)) {
+			// Memgraph accepts the Neo4j 5 schema syntax for creating indexes and constraints.
+			return V5;
+		}
 		else if (value.startsWith("3.5")) {
 			return V3_5;
 		}

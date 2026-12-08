@@ -1,0 +1,4 @@
+note: exists (named), then a statement that fails
+steps:
+- cmd:
+  - migrate

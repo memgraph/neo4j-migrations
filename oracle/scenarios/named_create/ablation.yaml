@@ -1,0 +1,20 @@
+ablations:
+- why: named object not created
+  schema_remove:
+  - - index
+    - N
+    - - p
+- why: named CREATE fails
+  set:
+    exit: 1
+    history: []
+  schema_remove:
+  - - index
+    - N
+    - - p
+  - - unique
+    - N
+    - - u
+  - - exists
+    - N
+    - - e

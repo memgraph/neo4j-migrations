@@ -1,0 +1,4 @@
+note: DDL behind a block comment (classifier miss), mixed with a data write
+steps:
+- cmd:
+  - migrate
