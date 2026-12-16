@@ -1,4 +1,4 @@
-This is the CLI version of [neo4j-migrations][1].
+This is the CLI version of the Memgraph fork of [neo4j-migrations][1]. Memgraph notes: [2].
 
 Use
 
@@ -11,3 +11,4 @@ on a Unix like machine for usage instructions and
 on Windows.
 
 [1]: https://github.com/michael-simons/neo4j-migrations
+[2]: https://github.com/memgraph/neo4j-migrations/blob/main/MEMGRAPH.md
