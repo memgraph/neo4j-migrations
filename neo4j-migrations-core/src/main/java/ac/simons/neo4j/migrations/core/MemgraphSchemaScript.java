@@ -133,7 +133,11 @@ final class MemgraphSchemaScript {
 			}
 			this.readSinceSnapshot = true;
 			try {
-				this.session.executeRead(t -> DefaultCypherResource.run(this.cypherVersion, t, statement),
+				// A read transaction rejects writes, so it stays one even where the
+				// tool's own reads run on main.
+				Session reads = (this.session instanceof DefaultMigrationContext.ReadsOnWriterSession wrapped)
+						? wrapped.original() : this.session;
+				reads.executeRead(t -> DefaultCypherResource.run(this.cypherVersion, t, statement),
 						this.transactionConfig);
 			}
 			catch (Neo4jException ex) {

@@ -72,6 +72,18 @@ class MemgraphSchemaScriptTests {
 			"Memgraph.ClientError.MemgraphError.MemgraphError", "Unable to create unique constraint :Dup(u)");
 
 	@Test
+	void nonSchemaStatementStaysInAReadTransactionWhenReadsRunOnMain() {
+		Fake fake = new Fake();
+		fake.readsOnWriter = true;
+		fake.ddl("CREATE INDEX FOR (n:D) ON (n.p)", f -> f.indexes.add(INDEX_DP));
+		fake.read("MATCH (n:D) RETURN count(n)", f -> {
+		});
+
+		assertThat(fake.run("CREATE INDEX FOR (n:D) ON (n.p)", "MATCH (n:D) RETURN count(n)")).isNull();
+		assertThat(fake.indexes).containsExactly(INDEX_DP);
+	}
+
+	@Test
 	void revertDropsCreatedObjectsInReverseOrder() {
 		Fake fake = new Fake();
 		fake.ddl("CREATE INDEX FOR (n:D) ON (n.p)", f -> f.indexes.add(INDEX_DP));
@@ -902,6 +914,8 @@ class MemgraphSchemaScriptTests {
 
 		boolean showFails;
 
+		boolean readsOnWriter;
+
 		private final Map<Integer, Action> atShow = new HashMap<>();
 
 		private int showIndexCalls;
@@ -953,7 +967,8 @@ class MemgraphSchemaScriptTests {
 				}
 				throw new AssertionError("unexpected session call " + method);
 			});
-			MemgraphSchemaScript script = new MemgraphSchemaScript(MemgraphStatements.Subject.migration("001"), session,
+			Session used = this.readsOnWriter ? DefaultMigrationContext.DriverProxy.readsOnWriter(session) : session;
+			MemgraphSchemaScript script = new MemgraphSchemaScript(MemgraphStatements.Subject.migration("001"), used,
 					TransactionConfig.builder().build(), CypherVersion.DATABASE_DEFAULT, Duration.ofMillis(200));
 			return catchThrowable(() -> script.execute(List.of(statements)));
 		}

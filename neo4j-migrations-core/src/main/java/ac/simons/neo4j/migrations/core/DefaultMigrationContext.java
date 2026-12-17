@@ -61,6 +61,8 @@ final class DefaultMigrationContext implements MigrationContext {
 
 	private final Driver driver;
 
+	private final DriverProxy driverProxy;
+
 	private final VersionedCatalog catalog;
 
 	@SuppressWarnings("squid:S3077") // This will always be an immutable instance.
@@ -75,8 +77,9 @@ final class DefaultMigrationContext implements MigrationContext {
 
 		this.config = config;
 		this.bookmarkManager = BookmarkManagers.defaultManager(BookmarkManagerConfig.builder().build());
+		this.driverProxy = new DriverProxy(this.bookmarkManager, driver);
 		this.driver = (Driver) Proxy.newProxyInstance(this.getClass().getClassLoader(), new Class<?>[] { Driver.class },
-				new DriverProxy(this.bookmarkManager, driver));
+				this.driverProxy);
 		this.applySchemaDatabase = this.config.getOptionalSchemaDatabase()
 			.map(schemaDatabase -> (UnaryOperator<SessionConfig.Builder>) builder -> builder
 				.withDatabase(schemaDatabase))
@@ -215,6 +218,9 @@ final class DefaultMigrationContext implements MigrationContext {
 
 		Boolean dbmsProcedures = hasDbmsProcedures();
 		if (dbmsProcedures == null) {
+			// Memgraph HA routes reads to replicas, which can lag behind main or be down:
+			// read transactions of later sessions run as write transactions on main.
+			this.driverProxy.readsOnWriter = true;
 			return getMemgraphConnectionDetails();
 		}
 
@@ -305,6 +311,18 @@ final class DefaultMigrationContext implements MigrationContext {
 	}
 
 	/**
+	 * A session whose read transactions run as write transactions.
+	 */
+	interface ReadsOnWriterSession extends Session {
+
+		/**
+		 * {@return the wrapped session, whose read transactions stay read transactions}
+		 */
+		Session original();
+
+	}
+
+	/**
 	 * This proxy catches all calls to {@link Driver#session()} and
 	 * {@link Driver#session(SessionConfig)} and makes sure that a session config with the
 	 * current set of bookmarks is used correctly.
@@ -314,6 +332,8 @@ final class DefaultMigrationContext implements MigrationContext {
 		private final BookmarkManager bookmarkManager;
 
 		private final Driver target;
+
+		volatile boolean readsOnWriter;
 
 		DriverProxy(BookmarkManager bookmarkManager, Driver target) {
 			this.bookmarkManager = bookmarkManager;
@@ -340,7 +360,8 @@ final class DefaultMigrationContext implements MigrationContext {
 								.build();
 						}
 					}
-					return this.target.session(sessionConfig);
+					Session session = this.target.session(sessionConfig);
+					return this.readsOnWriter ? readsOnWriter(session) : session;
 				}
 				else {
 					return method.invoke(this.target, args);
@@ -349,6 +370,31 @@ final class DefaultMigrationContext implements MigrationContext {
 			catch (InvocationTargetException ite) {
 				throw ite.getCause();
 			}
+		}
+
+		/**
+		 * Wraps a session so that {@code executeRead*} calls run as the matching
+		 * {@code executeWrite*} calls.
+		 * @param session the session to wrap
+		 * @return the wrapped session
+		 */
+		static Session readsOnWriter(Session session) {
+			return (Session) Proxy.newProxyInstance(DriverProxy.class.getClassLoader(),
+					new Class<?>[] { ReadsOnWriterSession.class }, (proxy, method, args) -> {
+						if (method.getDeclaringClass() == ReadsOnWriterSession.class) {
+							return session;
+						}
+						Method target = method.getName().startsWith("executeRead")
+								? Session.class.getMethod(method.getName().replace("executeRead", "executeWrite"),
+										method.getParameterTypes())
+								: method;
+						try {
+							return target.invoke(session, args);
+						}
+						catch (InvocationTargetException ite) {
+							throw ite.getCause();
+						}
+					});
 		}
 
 	}
