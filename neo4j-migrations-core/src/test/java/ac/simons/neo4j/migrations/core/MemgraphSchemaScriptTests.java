@@ -359,6 +359,26 @@ class MemgraphSchemaScriptTests {
 			.hasMessageContaining("to revert by hand: created index :E(p) (existed before the migration).");
 	}
 
+	// An unknown statement that drops an object the script created: no undo, and no
+	// other session's drop.
+	@Test
+	void unknownStatementDroppingAnOwnObjectNeedsNoUndo() {
+		Fake fake = failingOnDup();
+		fake.ddl("CREATE INDEX ON :E(p)", f -> f.indexes.add(INDEX_EP));
+		fake.read("DROP FUTURE INDEX ON :E(p)", f -> {
+			throw new ClientException("Memgraph.ClientError.MemgraphError.MemgraphError",
+					"Index manipulation is not allowed in multicommand transactions.");
+		});
+		fake.ddl("DROP FUTURE INDEX ON :E(p)", f -> f.indexes.remove(INDEX_EP));
+
+		Throwable thrown = fake.execute("CREATE INDEX ON :E(p)", "DROP FUTURE INDEX ON :E(p)", DUP);
+
+		assertThat(thrown)
+			.hasMessageContaining("to revert by hand: dropped index :E(p) (did not exist before the migration).")
+			.message()
+			.doesNotContain("Dropped by another session");
+	}
+
 	private static Fake failingOnDup() {
 		Fake fake = new Fake();
 		fake.ddl(DUP, f -> {

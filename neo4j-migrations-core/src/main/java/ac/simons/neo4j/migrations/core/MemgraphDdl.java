@@ -58,9 +58,7 @@ record MemgraphDdl(boolean drop, Set<Kind> kinds, @Nullable String label, List<S
 
 	private static final Pattern ID_PATTERN = Pattern.compile(ID);
 
-	private static final Pattern DESC = Pattern.compile("\\{(?:\"order\"|'order'|order):(?:\"DESC\"|'DESC')}");
-
-	private static final Pattern ASC = Pattern.compile("\\{(?:\"order\"|'order'|order):(?:\"ASC\"|'ASC')}");
+	private static final Pattern STRING = Pattern.compile("'((?:[^'\\\\]|\\\\.)*+)'|\"((?:[^\"\\\\]|\\\\.)*+)\"");
 
 	private static final Set<Kind> INDEX_KINDS = EnumSet.of(Kind.LABEL, Kind.LABEL_PROPERTY, Kind.DESC_PROPERTY,
 			Kind.GLOBAL_PROPERTY, Kind.EDGE_TYPE, Kind.EDGE_TYPE_PROPERTY, Kind.EDGE_PROPERTY, Kind.POINT, Kind.TEXT,
@@ -281,18 +279,43 @@ record MemgraphDdl(boolean drop, Set<Kind> kinds, @Nullable String label, List<S
 			return EnumSet.of(Kind.LABEL);
 		}
 		boolean drop = "DROP".equalsIgnoreCase(m.group(1));
-		if (m.group(4) == null) {
-			// A CREATE without an order is ascending; a DROP drops both orders.
-			return drop ? EnumSet.of(Kind.LABEL_PROPERTY, Kind.DESC_PROPERTY) : EnumSet.of(Kind.LABEL_PROPERTY);
+		// Memgraph takes string literal keys and values, escapes decoded.
+		String config = (m.group(4) != null) ? decodeStrings(m.group(4)) : "{}";
+		return switch (config) {
+			case "{\"order\":\"DESC\"}" -> EnumSet.of(Kind.DESC_PROPERTY);
+			case "{\"order\":\"ASC\"}" -> EnumSet.of(Kind.LABEL_PROPERTY);
+			// No order: a CREATE is ascending, a DROP drops both.
+			case "{}" -> drop ? EnumSet.of(Kind.LABEL_PROPERTY, Kind.DESC_PROPERTY) : EnumSet.of(Kind.LABEL_PROPERTY);
+			default -> EnumSet.of(Kind.LABEL_PROPERTY, Kind.DESC_PROPERTY);
+		};
+	}
+
+	// Each string literal decoded and written with double quotes.
+	private static String decodeStrings(String text) {
+		Matcher m = STRING.matcher(text);
+		StringBuilder out = new StringBuilder();
+		while (m.find()) {
+			String raw = (m.group(1) != null) ? m.group(1) : m.group(2);
+			StringBuilder value = new StringBuilder();
+			for (int i = 0; i < raw.length(); ++i) {
+				char c = raw.charAt(i);
+				if (c != '\\' || i + 1 == raw.length()) {
+					value.append(c);
+					continue;
+				}
+				char e = raw.charAt(++i);
+				if ((e == 'u' || e == 'U') && i + 4 < raw.length()) {
+					value.append((char) Integer.parseInt(raw.substring(i + 1, i + 5), 16));
+					i += 4;
+				}
+				else {
+					value.append(e);
+				}
+			}
+			m.appendReplacement(out, Matcher.quoteReplacement("\"" + value + "\""));
 		}
-		if (DESC.matcher(m.group(4)).matches()) {
-			return EnumSet.of(Kind.DESC_PROPERTY);
-		}
-		if (ASC.matcher(m.group(4)).matches()) {
-			return EnumSet.of(Kind.LABEL_PROPERTY);
-		}
-		// Memgraph evaluates the map (escapes, parameters): either order.
-		return EnumSet.of(Kind.LABEL_PROPERTY, Kind.DESC_PROPERTY);
+		m.appendTail(out);
+		return out.toString();
 	}
 
 	private static MemgraphDdl ddl(Matcher m, Set<Kind> kinds, int label, int properties, int name) {

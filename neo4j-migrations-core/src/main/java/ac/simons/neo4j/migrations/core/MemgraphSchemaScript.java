@@ -270,6 +270,8 @@ final class MemgraphSchemaScript {
 		this.inSchemaStatement = false;
 		if (ddl.isEmpty()) {
 			this.unrecognised.add(unrecognised(appeared, vanished, after));
+			// Its report names them; they are no other session's.
+			vanished.forEach(this.created::remove);
 			return;
 		}
 		if (!this.noEffect && !ddl.get().drop()) {
