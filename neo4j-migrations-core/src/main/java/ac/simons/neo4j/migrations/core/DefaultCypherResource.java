@@ -288,7 +288,7 @@ final class DefaultCypherResource implements CypherResource {
 	 * @param statements the statements of the script
 	 * @return the number of statements
 	 */
-	private static int executeOnMemgraph(MemgraphStatements.Subject subject, Session session,
+	static int executeOnMemgraph(MemgraphStatements.Subject subject, Session session,
 			TransactionConfig transactionConfig, CypherVersion cypherVersion, List<String> statements) {
 
 		if (statements.stream().anyMatch(MemgraphStatements::isBatched)) {
@@ -309,6 +309,13 @@ final class DefaultCypherResource implements CypherResource {
 			}
 			catch (Neo4jException ex) {
 				if (!HBD.isMemgraphAutoCommitOnly(ex)) {
+					// One transaction: the first Neo4j form Memgraph refuses is the
+					// likely cause.
+					for (int i = 0; i < statements.size(); ++i) {
+						if (MemgraphStatements.neo4jOnlyHint(statements.get(i)).isPresent()) {
+							throw MemgraphStatements.withNeo4jOnlyHint(subject, i + 1, statements.get(i), ex);
+						}
+					}
 					throw ex;
 				}
 				LOGGER.log(Level.FINE, "Memgraph refused a statement in one transaction, restarting: {0}",

@@ -131,7 +131,7 @@ final class MigrationsLock {
 		return constraintsDropped;
 	}
 
-	private void createUniqueConstraintIfNecessary() {
+	void createUniqueConstraintIfNecessary() {
 
 		int constraintsAdded = 0;
 		ConnectionDetails cd = this.context.getConnectionDetails();
@@ -144,7 +144,6 @@ final class MigrationsLock {
 				builder = ((RenderConfig.IfNotExistsConfigBuilder) builder).ifNotExists();
 			}
 			RenderConfig createConfig = builder.forVersionAndEdition(neo4jVersion, edition);
-
 			for (Constraint constraint : REQUIRED_CONSTRAINTS) {
 				String cypher = renderer.render(constraint, createConfig);
 				try {
@@ -152,6 +151,12 @@ final class MigrationsLock {
 							LOCK_FAILED_MESSAGE_SUPPLIER);
 				}
 				catch (MigrationsException ex) {
+					if (HBD.isMemgraph(cd) && ex.getCause() != null
+							&& String.valueOf(ex.getCause().getMessage()).contains("access to the storage")) {
+						throw new MigrationsException(
+								"Memgraph did not create the lock constraint: another transaction stayed open longer than the tool waits for storage access. Run the command again when no long transaction is open.",
+								ex.getCause());
+					}
 					if (!constraintWithNameAlreadyExistsAndIsEquivalent(cd, session, constraint, ex)) {
 						throw ex;
 					}

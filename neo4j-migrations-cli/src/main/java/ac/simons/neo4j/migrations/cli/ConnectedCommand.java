@@ -15,6 +15,7 @@
  */
 package ac.simons.neo4j.migrations.cli;
 
+import java.util.Optional;
 import java.util.concurrent.Callable;
 import java.util.logging.Level;
 
@@ -114,5 +115,21 @@ abstract class ConnectedCommand implements Callable<Integer> {
 	 * @return the return code of this command
 	 */
 	abstract Integer withMigrations(Migrations migrations);
+
+	/**
+	 * On Memgraph, the migrations in an order that differs between SEMANTIC and
+	 * LEXICOGRAPHIC version sort order when the user did not choose one.
+	 * @param migrations the migrations of the command
+	 * @return the message naming the first two such migrations
+	 */
+	final Optional<String> unresolvedVersionOrder(Migrations migrations) {
+		return migrations.getVersionOrderConflict().filter(conflict -> !getParent().isVersionSortOrderExplicit());
+	}
+
+	final void refuseUnresolvedVersionOrder(Migrations migrations) {
+		unresolvedVersionOrder(migrations).ifPresent(conflict -> {
+			throw new MigrationsException(conflict);
+		});
+	}
 
 }

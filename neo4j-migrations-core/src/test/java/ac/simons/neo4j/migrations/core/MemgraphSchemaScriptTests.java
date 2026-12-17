@@ -340,6 +340,44 @@ class MemgraphSchemaScriptTests {
 				No history entry was written for 001.""");
 	}
 
+	// A Neo4j form Memgraph refuses says what to write instead, with or without a revert.
+	@Test
+	void refusedNeo4jFormGetsAHint() {
+		String refused = "CREATE CONSTRAINT c FOR (n:K) REQUIRE (n.p) IS NOT NULL";
+		String hint = "mismatched input 'NOT' expecting UNIQUE\nMemgraph takes an existence constraint on one property without parentheses: REQUIRE n.p IS NOT NULL.";
+		for (boolean afterIndex : new boolean[] { false, true }) {
+			Fake fake = new Fake();
+			fake.ddl("CREATE INDEX ON :D(p)", f -> f.indexes.add(INDEX_DP));
+			fake.read(refused, f -> {
+				throw new ClientException("Memgraph.ClientError.MemgraphError.MemgraphError",
+						"mismatched input 'NOT' expecting UNIQUE");
+			});
+
+			Throwable thrown = afterIndex ? fake.execute("CREATE INDEX ON :D(p)", refused) : fake.execute(refused);
+
+			assertThat(thrown).hasMessageStartingWith("Migration 001, statement " + (afterIndex ? 2 : 1) + ": " + hint);
+		}
+	}
+
+	// A script with no schema statement Memgraph knows runs in one transaction; a Neo4j
+	// form there still gets its hint.
+	@Test
+	void refusedNeo4jFormInOneTransactionGetsAHint() {
+		Session session = mock(Session.class);
+		given(session.executeWrite(ArgumentMatchers.<TransactionCallback<Integer>>any(),
+				ArgumentMatchers.any(TransactionConfig.class)))
+			.willThrow(new ClientException("Memgraph.ClientError.MemgraphError.MemgraphError",
+					"mismatched input 'NODE' expecting UNIQUE"));
+
+		Throwable thrown = catchThrowable(
+				() -> DefaultCypherResource.executeOnMemgraph(MemgraphStatements.Subject.migration("001"), session,
+						TransactionConfig.empty(), CypherVersion.DATABASE_DEFAULT,
+						List.of("MATCH (n) RETURN n", "CREATE CONSTRAINT k FOR (n:K) REQUIRE (n.a, n.b) IS NODE KEY")));
+
+		assertThat(thrown).hasMessageStartingWith(
+				"Migration 001, statement 2: mismatched input 'NODE' expecting UNIQUE\nMemgraph has no node key constraint");
+	}
+
 	// An unknown statement that recreates an object the script dropped needs no undo.
 	@Test
 	void unknownStatementGivesNoUndoForAnObjectThatExistedBefore() {

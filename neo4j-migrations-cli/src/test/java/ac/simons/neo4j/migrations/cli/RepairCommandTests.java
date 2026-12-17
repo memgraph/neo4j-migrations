@@ -47,6 +47,7 @@ class RepairCommandTests {
 		verify(result).prettyPrint();
 		verify(result).getWarnings();
 
+		verify(migrations).getVersionOrderConflict();
 		verifyNoMoreInteractions(migrations, result);
 	}
 

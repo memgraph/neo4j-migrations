@@ -146,7 +146,7 @@ class MemgraphStatementsTests {
 	@Test
 	void alreadyExistsText() {
 		assertThat(MemgraphStatements.alreadyExists(MIGRATION_001, 2, INDEX_EXISTS)).isEqualTo(
-				"Migration 001, statement 2: Index on label A on properties p already exists and the statement has no IF NOT EXISTS. It may be left over from an interrupted run of 001 (tool killed, or history write failed); drop every index and constraint of migration 001 that already exists, then run migrate again.");
+				"Migration 001, statement 2: Index on label A on properties p already exists and the statement has no IF NOT EXISTS. It may be left over from an earlier run of 001 (tool killed, history write failed, or its history entry deleted); drop every index and constraint of migration 001 that already exists, then run migrate again.");
 	}
 
 	@Test
@@ -179,6 +179,30 @@ class MemgraphStatementsTests {
 	void leftoversText() {
 		assertThat(MemgraphStatements.leftovers(List.of("label+future index :O", "future constraint :A(t)"))).isEqualTo(
 				"Not reverted (the tool cannot drop this kind): label+future index :O, future constraint :A(t).");
+	}
+
+	@ParameterizedTest
+	@CsvSource(delimiter = '|',
+			textBlock = """
+					CREATE CONSTRAINT k FOR (n:K) REQUIRE (n.a, n.b) IS NODE KEY      | Memgraph has no node key constraint
+					CREATE CONSTRAINT ON (n:K) ASSERT n.a IS NODE KEY                | Memgraph has no node key constraint
+					CREATE CONSTRAINT k FOR (n:K) REQUIRE n.a IS KEY                 | Memgraph has no key constraint
+					CREATE CONSTRAINT k FOR ()-[r:R]-() REQUIRE r.a IS RELATIONSHIP KEY | Memgraph has no key constraint
+					CREATE CONSTRAINT k FOR (n:K) REQUIRE (n.a) IS NOT NULL;         | Memgraph takes an existence constraint
+					create constraint k for (n:K) require ( n.a ) is not null        | Memgraph takes an existence constraint
+					CREATE INDEX i FOR (n:L) ON (n.p) OPTIONS {indexProvider: 'x'}   | Memgraph takes no OPTIONS clause
+					CALL db.awaitIndexes()                                           | Memgraph's db.awaitIndexes needs a timeout
+					""")
+	void hintsForNeo4jOnlyForms(String statement, String hint) {
+		assertThat(MemgraphStatements.neo4jOnlyHint(statement)).hasValueSatisfying(h -> assertThat(h).startsWith(hint));
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "CREATE CONSTRAINT k FOR (n:K) REQUIRE n.a IS NOT NULL",
+			"CREATE CONSTRAINT k FOR (n:K) REQUIRE (n.a) IS UNIQUE", "CALL db.awaitIndexes(300)",
+			"MATCH (n) WHERE n.key IS NOT NULL RETURN n", "MATCH (n {options: 1}) RETURN n" })
+	void noHintForFormsMemgraphTakes(String statement) {
+		assertThat(MemgraphStatements.neo4jOnlyHint(statement)).isEmpty();
 	}
 
 	@Test

@@ -17,8 +17,10 @@ package ac.simons.neo4j.migrations.core;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 import org.jspecify.annotations.Nullable;
 import org.neo4j.driver.exceptions.Neo4jException;
@@ -117,6 +119,47 @@ final class MemgraphStatements {
 				? title.substring(0, title.length() - ALREADY_EXISTS_SUFFIX.length()) : title;
 	}
 
+	// Neo4j forms Memgraph refuses, with what to write instead; NODE KEY before KEY.
+	private static final List<Map.Entry<Pattern, String>> NEO4J_ONLY_FORMS = List.of(Map.entry(
+			Pattern.compile("(?i)\\bIS NODE KEY$"),
+			"Memgraph has no node key constraint: write a unique constraint on the properties and an IS NOT NULL constraint for each property."),
+			Map.entry(Pattern.compile("(?i)\\bIS (?:REL(?:ATIONSHIP)? )?KEY$"),
+					"Memgraph has no key constraint: write a unique constraint on the properties and an IS NOT NULL constraint for each property."),
+			Map.entry(Pattern.compile("(?i)\\bREQUIRE\\(.*\\)IS NOT NULL$"),
+					"Memgraph takes an existence constraint on one property without parentheses: REQUIRE n.p IS NOT NULL."),
+			Map.entry(Pattern.compile("(?i)\\bOPTIONS\\{"), "Memgraph takes no OPTIONS clause: remove it."),
+			Map.entry(Pattern.compile("(?i)^CALL db\\.awaitIndexes\\(\\)"),
+					"Memgraph's db.awaitIndexes needs a timeout in seconds, for example CALL db.awaitIndexes(300)."));
+
+	/**
+	 * Says what to write instead of a Neo4j form Memgraph refuses.
+	 * @param statement the statement Memgraph refused
+	 * @return the hint, or empty when the statement has no known Neo4j-only form
+	 */
+	static Optional<String> neo4jOnlyHint(String statement) {
+		String canonical = MemgraphDdl.canonical(statement);
+		return NEO4J_ONLY_FORMS.stream()
+			.filter(form -> form.getKey().matcher(canonical).find())
+			.map(Map.Entry::getValue)
+			.findFirst();
+	}
+
+	/**
+	 * Adds a line on what to write instead when the failed statement is a Neo4j form
+	 * Memgraph refuses.
+	 * @param subject the migration or callback
+	 * @param number the number of the failed statement
+	 * @param statement the failed statement
+	 * @param ex the error Memgraph gave
+	 * @return the error with the hint, or {@code ex} itself
+	 */
+	static RuntimeException withNeo4jOnlyHint(Subject subject, int number, String statement, Neo4jException ex) {
+		return neo4jOnlyHint(statement)
+			.<RuntimeException>map(
+					hint -> new MemgraphScriptException(causeLine(subject, number, ex) + "\n" + hint, ex))
+			.orElse(ex);
+	}
+
 	static String alreadyExists(Subject subject, int statement, String title) {
 		if (subject.callback()) {
 			// A callback has no history and runs every time its phase runs: the object is
@@ -126,7 +169,7 @@ final class MemgraphStatements {
 					subject.heading(), statement, existingObject(title), statement);
 		}
 		return String.format(
-				"%s, statement %d: %s already exists and the statement has no IF NOT EXISTS. It may be left over from an interrupted run of %s (tool killed, or history write failed); drop every index and constraint of %s that already exists, then run migrate again.",
+				"%s, statement %d: %s already exists and the statement has no IF NOT EXISTS. It may be left over from an earlier run of %s (tool killed, history write failed, or its history entry deleted); drop every index and constraint of %s that already exists, then run migrate again.",
 				subject.heading(), statement, existingObject(title), subject.name(), subject.noun());
 	}
 

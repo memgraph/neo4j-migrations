@@ -115,9 +115,17 @@ final class MemgraphSchemaScript {
 		try {
 			return runStatements(statements);
 		}
+		catch (Neo4jException ex) {
+			throw revert(withHint(statements, ex));
+		}
 		catch (RuntimeException ex) {
 			throw revert(ex);
 		}
+	}
+
+	private RuntimeException withHint(List<String> statements, Neo4jException ex) {
+		return (this.current < 1) ? ex : MemgraphStatements.withNeo4jOnlyHint(this.subject, this.current,
+				statements.get(this.current - 1), ex);
 	}
 
 	private int runStatements(List<String> statements) {

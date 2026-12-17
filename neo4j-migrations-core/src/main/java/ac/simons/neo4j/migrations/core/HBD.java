@@ -159,6 +159,15 @@ final class HBD {
 		return versionComparator.compare(connectionDetails.getServerVersion(), "4.4") >= 0;
 	}
 
+	// Memgraph runs even CREATE ... IF NOT EXISTS only when no other transaction is open;
+	// SHOW INDEX INFO and SHOW CONSTRAINT INFO need no such wait.
+	private static boolean memgraphHasObject(Session session, String statement) {
+		return MemgraphDdl.parse(statement)
+			.filter(ddl -> !ddl.drop())
+			.map(ddl -> MemgraphSchema.snapshot(session).stream().anyMatch(ddl::matches))
+			.orElse(false);
+	}
+
 	static Integer silentCreateConstraintOrIndex(ConnectionDetails connectionDetails, Session session, String statement,
 			@Nullable String name, Supplier<String> failureMessage) {
 
@@ -169,6 +178,9 @@ final class HBD {
 			replacement = name.trim() + " ";
 		}
 		finalStatement = statement.replace("$name ", replacement);
+		if (isMemgraph(connectionDetails) && memgraphHasObject(session, finalStatement)) {
+			return 0;
+		}
 
 		try {
 			return runSchemaStatement(connectionDetails, session, finalStatement).constraintsAdded();
