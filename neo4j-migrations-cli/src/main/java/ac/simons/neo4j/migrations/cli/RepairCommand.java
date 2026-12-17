@@ -43,6 +43,7 @@ final class RepairCommand extends ConnectedCommand {
 	@Override
 	Integer withMigrations(Migrations migrations) {
 
+		refuseUnresolvedVersionOrder(migrations);
 		RepairmentResult result = migrations.repair();
 		MigrationsCli.LOGGER.info(result::prettyPrint);
 		result.getWarnings().forEach(MigrationsCli.LOGGER::warning);

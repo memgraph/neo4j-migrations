@@ -24,9 +24,12 @@ import java.util.Map;
 import java.util.Optional;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.neo4j.driver.Driver;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatExceptionOfType;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.spy;
@@ -101,6 +104,32 @@ class DiscoveryServiceTests {
 		assertThat(callbacks.get(LifecyclePhase.BEFORE_FIRST_USE)).hasSize(2)
 			.map(Callback::getSource)
 			.containsExactly("beforeFirstUse.cypher", "beforeFirstUse__anotherStep.cypher");
+	}
+
+	@ParameterizedTest
+	@ValueSource(strings = { "// assume that version is ge 5.20", "// assert that version is lt 6.0" })
+	void versionPreconditionStopsDiscoveryOnMemgraph(String precondition) throws IOException {
+
+		File dir = Files.createTempDirectory("neo4j-migrations").toFile();
+		Files.writeString(new File(dir, "V1__Guarded.cypher").toPath(), precondition + "\nCREATE (n:A);\n");
+		MigrationsConfig config = MigrationsConfig.builder()
+			.withLocationsToScan("file:" + dir.getAbsolutePath())
+			.build();
+
+		MigrationContext neo4j = spy(new DefaultMigrationContext(config, mock(Driver.class)));
+		doReturn(new DefaultConnectionDetails(null, "Neo4j/5.26.0", null, null, null, null, "neo4j")).when(neo4j)
+			.getConnectionDetails();
+		assertThat(new DiscoveryService().findMigrations(neo4j)).hasSize(1);
+
+		MigrationContext memgraph = spy(new DefaultMigrationContext(config, mock(Driver.class)));
+		doReturn(new DefaultConnectionDetails(null, "Memgraph/3.17.0", null, null, null, null, "memgraph"))
+			.when(memgraph)
+			.getConnectionDetails();
+		assertThatExceptionOfType(MigrationsException.class)
+			.isThrownBy(() -> new DiscoveryService().findMigrations(memgraph))
+			.withMessageContaining("Migration 1 (\"Guarded\")")
+			.withMessageContaining("`" + precondition + "`")
+			.withMessageContaining("cannot be checked on Memgraph");
 	}
 
 }

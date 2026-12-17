@@ -35,6 +35,7 @@ import org.neo4j.driver.Result;
 import org.neo4j.driver.Session;
 import org.neo4j.driver.SessionConfig;
 import org.neo4j.driver.TransactionCallback;
+import org.neo4j.driver.Value;
 import org.neo4j.driver.exceptions.ClientException;
 import org.neo4j.driver.summary.DatabaseInfo;
 import org.neo4j.driver.summary.Notification;
@@ -60,6 +61,8 @@ final class DefaultMigrationContext implements MigrationContext {
 
 	private final Driver driver;
 
+	private final DriverProxy driverProxy;
+
 	private final VersionedCatalog catalog;
 
 	@SuppressWarnings("squid:S3077") // This will always be an immutable instance.
@@ -74,8 +77,9 @@ final class DefaultMigrationContext implements MigrationContext {
 
 		this.config = config;
 		this.bookmarkManager = BookmarkManagers.defaultManager(BookmarkManagerConfig.builder().build());
+		this.driverProxy = new DriverProxy(this.bookmarkManager, driver);
 		this.driver = (Driver) Proxy.newProxyInstance(this.getClass().getClassLoader(), new Class<?>[] { Driver.class },
-				new DriverProxy(this.bookmarkManager, driver));
+				this.driverProxy);
 		this.applySchemaDatabase = this.config.getOptionalSchemaDatabase()
 			.map(schemaDatabase -> (UnaryOperator<SessionConfig.Builder>) builder -> builder
 				.withDatabase(schemaDatabase))
@@ -187,7 +191,41 @@ final class DefaultMigrationContext implements MigrationContext {
 		}
 	}
 
+	// SHOW VERSION answers on Memgraph only: Neo4j has no such statement.
+	private Optional<String> memgraphVersion() {
+		try (Session session = this.getSchemaSession()) {
+			return Optional.of(session.run("SHOW VERSION").single().get(0).asString());
+		}
+		catch (ClientException ex) {
+			if (ex.code() != null && ex.code().startsWith("Memgraph.")) {
+				throw ex;
+			}
+			return Optional.empty();
+		}
+	}
+
+	private ConnectionDetails getMemgraphConnectionDetails(String version) {
+		try (Session session = this.getSchemaSession()) {
+			// SHOW statements are auto-commit only on Memgraph.
+			Value user = session.run("SHOW CURRENT USER").single().get(0);
+			String database = session.run("SHOW DATABASE").single().get(0).asString();
+			ServerInfo serverInfo = session.run("RETURN 1").consume().server();
+			String targetDatabase = getConfig().getMigrationTargetIn(this).orElse(database);
+			String edition = HBD.memgraphEdition(session);
+			return ConnectionDetails.of(serverInfo.address(), HBD.MEMGRAPH_PREFIX + version, edition,
+					user.isNull() ? "anonymous" : user.asString(), targetDatabase, database, "memgraph");
+		}
+	}
+
 	private ConnectionDetails getConnectionDetails0() {
+
+		Optional<String> memgraphVersion = memgraphVersion();
+		if (memgraphVersion.isPresent()) {
+			// Memgraph HA routes reads to replicas, which can lag behind main or be down:
+			// read transactions of later sessions run as write transactions on main.
+			this.driverProxy.readsOnWriter = true;
+			return getMemgraphConnectionDetails(memgraphVersion.get());
+		}
 
 		TransactionCallback<ExtendedResultSummary> extendedResultSummaryTransactionWork;
 		if (hasDbmsProcedures()) {
@@ -276,6 +314,18 @@ final class DefaultMigrationContext implements MigrationContext {
 	}
 
 	/**
+	 * A session whose read transactions run as write transactions.
+	 */
+	interface ReadsOnWriterSession extends Session {
+
+		/**
+		 * {@return the wrapped session, whose read transactions stay read transactions}
+		 */
+		Session original();
+
+	}
+
+	/**
 	 * This proxy catches all calls to {@link Driver#session()} and
 	 * {@link Driver#session(SessionConfig)} and makes sure that a session config with the
 	 * current set of bookmarks is used correctly.
@@ -285,6 +335,8 @@ final class DefaultMigrationContext implements MigrationContext {
 		private final BookmarkManager bookmarkManager;
 
 		private final Driver target;
+
+		volatile boolean readsOnWriter;
 
 		DriverProxy(BookmarkManager bookmarkManager, Driver target) {
 			this.bookmarkManager = bookmarkManager;
@@ -311,7 +363,8 @@ final class DefaultMigrationContext implements MigrationContext {
 								.build();
 						}
 					}
-					return this.target.session(sessionConfig);
+					Session session = this.target.session(sessionConfig);
+					return this.readsOnWriter ? readsOnWriter(session) : session;
 				}
 				else {
 					return method.invoke(this.target, args);
@@ -320,6 +373,31 @@ final class DefaultMigrationContext implements MigrationContext {
 			catch (InvocationTargetException ite) {
 				throw ite.getCause();
 			}
+		}
+
+		/**
+		 * Wraps a session so that {@code executeRead*} calls run as the matching
+		 * {@code executeWrite*} calls.
+		 * @param session the session to wrap
+		 * @return the wrapped session
+		 */
+		static Session readsOnWriter(Session session) {
+			return (Session) Proxy.newProxyInstance(DriverProxy.class.getClassLoader(),
+					new Class<?>[] { ReadsOnWriterSession.class }, (proxy, method, args) -> {
+						if (method.getDeclaringClass() == ReadsOnWriterSession.class) {
+							return session;
+						}
+						Method target = method.getName().startsWith("executeRead")
+								? Session.class.getMethod(method.getName().replace("executeRead", "executeWrite"),
+										method.getParameterTypes())
+								: method;
+						try {
+							return target.invoke(session, args);
+						}
+						catch (InvocationTargetException ite) {
+							throw ite.getCause();
+						}
+					});
 		}
 
 	}

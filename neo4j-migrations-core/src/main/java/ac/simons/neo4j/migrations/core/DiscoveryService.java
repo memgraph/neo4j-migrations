@@ -133,6 +133,21 @@ final class DiscoveryService {
 			return false;
 		}
 
+		// Version preconditions name Neo4j versions, which a Memgraph server cannot
+		// answer.
+		if (HBD.isMemgraph(context.getConnectionDetails())) {
+			preconditions.values()
+				.stream()
+				.flatMap(List::stream)
+				.filter(VersionPrecondition.class::isInstance)
+				.findFirst()
+				.ifPresent(precondition -> {
+					throw new MigrationsException(String.format(
+							"Migration %s has the precondition `%s`, which cannot be checked on Memgraph: version preconditions compare Neo4j versions. Remove the line, or use an edition or query precondition.",
+							Migrations.toString(migration), precondition));
+				});
+		}
+
 		for (Precondition assertion : preconditions.getOrDefault(Precondition.Type.ASSERTION, List.of())) {
 			if (!assertion.isMet(context)) {
 				throw new MigrationsException("Could not satisfy `" + assertion + "`.");

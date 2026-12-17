@@ -45,6 +45,7 @@ final class MigrateCommand extends ConnectedCommand {
 	@Override
 	Integer withMigrations(Migrations migrations) {
 
+		refuseUnresolvedVersionOrder(migrations);
 		Optional<MigrationVersion> lastAppliedMigration = migrations.apply();
 		lastAppliedMigration.ifPresentOrElse(
 				v -> MigrationsCli.LOGGER.log(Level.INFO, "Database migrated to version {0}.", v.getValue()),

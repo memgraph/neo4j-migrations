@@ -42,6 +42,7 @@ final class ValidateCommand extends ConnectedCommand {
 	@Override
 	Integer withMigrations(Migrations migrations) {
 
+		refuseUnresolvedVersionOrder(migrations);
 		ValidationResult validationResult = migrations.validate();
 		MigrationsCli.LOGGER.info(validationResult::prettyPrint);
 		boolean isValid = validationResult.isValid();

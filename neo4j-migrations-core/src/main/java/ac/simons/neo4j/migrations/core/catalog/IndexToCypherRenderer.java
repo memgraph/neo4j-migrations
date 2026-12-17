@@ -23,6 +23,7 @@ import java.io.Writer;
 import java.nio.charset.StandardCharsets;
 import java.util.EnumSet;
 import java.util.Formattable;
+import java.util.Locale;
 import java.util.Set;
 import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
@@ -158,6 +159,10 @@ enum IndexToCypherRenderer implements Renderer<Index> {
 		if (operator == Operator.CREATE) {
 			return renderCreateFulltext(index, config, version, indexName, identifier);
 		}
+		else if (config.isMemgraph()) {
+			throw new IllegalArgumentException(String
+				.format("Memgraph cannot drop the fulltext index %s by its definition.", index.getName().getValue()));
+		}
 		else {
 			return renderDropFulltext(index, config, version);
 		}
@@ -214,6 +219,9 @@ enum IndexToCypherRenderer implements Renderer<Index> {
 		if (version == Neo4jVersion.V3_5) {
 			return String.format("%s %#s ON :%s(%s)", operator, item, identifier, properties);
 		}
+		else if (operator == Operator.DROP && config.isMemgraph()) {
+			return renderMemgraphDrop(index, version, isNodeIndex, identifier, properties);
+		}
 		else if (operator == Operator.DROP) {
 			if (!index.hasName() || config.isIgnoreName()) {
 				if (index.getProperties().size() == 1) {
@@ -236,6 +244,24 @@ enum IndexToCypherRenderer implements Renderer<Index> {
 			return String.format("%s%s%#s %sFOR ()-[r:%s]-() ON (%s)", operator, type, item,
 					config.ifNotExistsOrEmpty(), identifier, properties);
 		}
+	}
+
+	// Memgraph drops property and point indexes by definition, text and vector indexes
+	// by name.
+	private static String renderMemgraphDrop(Index index, Neo4jVersion version, boolean isNodeIndex, String identifier,
+			String properties) {
+		Index.Type type = index.getType();
+		if (type == Index.Type.PROPERTY && (isNodeIndex || index.getProperties().size() == 1)) {
+			return String.format("DROP %sINDEX ON :%s(%s)", isNodeIndex ? "" : "EDGE ", identifier, properties);
+		}
+		if (type == Index.Type.POINT && isNodeIndex) {
+			return String.format("DROP POINT INDEX ON :%s(%s)", identifier, properties);
+		}
+		if ((type == Index.Type.TEXT || type == Index.Type.VECTOR) && index.hasName()) {
+			return String.format("DROP %s INDEX %s", type, version.sanitizeSchemaName(index.getName().getValue()));
+		}
+		throw new IllegalArgumentException(String.format("Memgraph cannot drop the %s index %s by its definition.",
+				type.name().toLowerCase(Locale.ROOT), index.getName().getValue()));
 	}
 
 	private String renderProperties(String prefix, Index item, RenderConfig config) {

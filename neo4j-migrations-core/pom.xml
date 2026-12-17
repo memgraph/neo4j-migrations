@@ -22,7 +22,7 @@
 	<parent>
 		<groupId>eu.michael-simons.neo4j</groupId>
 		<artifactId>neo4j-migrations-parent</artifactId>
-		<version>4.4.0</version>
+		<version>4.4.0-memgraph.1</version>
 	</parent>
 
 	<artifactId>neo4j-migrations</artifactId>
@@ -208,7 +208,9 @@
 						</file>
 					</newVersion>
 					<parameter>
-						<breakBuildBasedOnSemanticVersioning>true</breakBuildBasedOnSemanticVersioning>
+						<!-- The fork is versioned <upstream release>-memgraph.<n>, which japicmp reads as the upstream release. -->
+						<breakBuildOnBinaryIncompatibleModifications>true</breakBuildOnBinaryIncompatibleModifications>
+						<breakBuildOnSourceIncompatibleModifications>true</breakBuildOnSourceIncompatibleModifications>
 						<overrideCompatibilityChangeParameters>
 							<overrideCompatibilityChangeParameter>
 								<!-- See https://github.com/siom79/japicmp/issues/201 -->

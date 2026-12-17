@@ -731,4 +731,46 @@ class IndexToCypherRendererTests {
 				}}""".replace("\n", " ").replace("\t", ""));
 	}
 
+	static Stream<Arguments> memgraphDrops() {
+		return Stream.of(Arguments.of(Index.forNode("L").named("i").onProperties("p"), "DROP INDEX ON :L(p)"),
+				Arguments.of(Index.forNode("L").named("i").onProperties("a", "b"), "DROP INDEX ON :L(a, b)"),
+				Arguments.of(Index.forRelationship("T").named("i").onProperties("p"), "DROP EDGE INDEX ON :T(p)"),
+				Arguments.of(Index.forNode("L").named("i").onProperties("p").withType(Index.Type.POINT),
+						"DROP POINT INDEX ON :L(p)"),
+				Arguments.of(Index.forNode("L").named("t").text("p"), "DROP TEXT INDEX t"),
+				Arguments.of(Index.forRelationship("T").named("t").text("p"), "DROP TEXT INDEX t"),
+				Arguments.of(Index.forNode("L").named("v").onProperties("p").withType(Index.Type.VECTOR),
+						"DROP VECTOR INDEX v"));
+	}
+
+	@ParameterizedTest
+	@MethodSource
+	void memgraphDrops(Index index, String expected) {
+		RenderConfig config = RenderConfig.drop()
+			.forVersionAndEdition(Neo4jVersion.V5, Neo4jEdition.ENTERPRISE)
+			.forMemgraph();
+		assertThat(Renderer.get(Renderer.Format.CYPHER, Index.class).render(index, config)).isEqualTo(expected);
+	}
+
+	@Test
+	void memgraphRefusesDropsItCannotRender() {
+		RenderConfig config = RenderConfig.drop()
+			.forVersionAndEdition(Neo4jVersion.V5, Neo4jEdition.ENTERPRISE)
+			.forMemgraph();
+		Renderer<Index> renderer = Renderer.get(Renderer.Format.CYPHER, Index.class);
+		assertThatIllegalArgumentException()
+			.isThrownBy(() -> renderer.render(Index.forNode("L").named(null).text("p"), config))
+			.withMessageStartingWith("Memgraph cannot drop the text index");
+		assertThatIllegalArgumentException()
+			.isThrownBy(() -> renderer
+				.render(Index.forRelationship("T").named("i").onProperties("p").withType(Index.Type.POINT), config))
+			.withMessageStartingWith("Memgraph cannot drop the point index i");
+		assertThatIllegalArgumentException()
+			.isThrownBy(() -> renderer.render(Index.forRelationship("T").named("c").onProperties("a", "b"), config))
+			.withMessageStartingWith("Memgraph cannot drop the property index c");
+		assertThatIllegalArgumentException()
+			.isThrownBy(() -> renderer.render(Index.forNode("L").named("f").fulltext("p"), config))
+			.withMessageStartingWith("Memgraph cannot drop the fulltext index f");
+	}
+
 }

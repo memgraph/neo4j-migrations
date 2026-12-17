@@ -66,6 +66,7 @@ class ValidateCommandTests {
 			verify(result).getWarnings();
 		}
 
+		verify(migrations).getVersionOrderConflict();
 		verifyNoMoreInteractions(migrations, result);
 	}
 

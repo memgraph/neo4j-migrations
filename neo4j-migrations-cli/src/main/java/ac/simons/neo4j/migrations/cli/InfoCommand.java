@@ -46,6 +46,7 @@ final class InfoCommand extends ConnectedCommand {
 	@Override
 	Integer withMigrations(Migrations migrations) {
 
+		unresolvedVersionOrder(migrations).ifPresent(MigrationsCli.LOGGER::warning);
 		MigrationChain migrationChain = migrations.info(this.mode);
 		MigrationsCli.LOGGER.info(migrationChain::prettyPrint);
 		return 0;

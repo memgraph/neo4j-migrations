@@ -18,6 +18,7 @@ package ac.simons.neo4j.migrations.core;
 import java.lang.reflect.Method;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 
 import ac.simons.neo4j.migrations.core.DefaultMigrationContext.ExtendedResultSummary;
 import org.junit.jupiter.api.Test;
@@ -29,6 +30,8 @@ import org.neo4j.driver.Driver;
 import org.neo4j.driver.Record;
 import org.neo4j.driver.Session;
 import org.neo4j.driver.SessionConfig;
+import org.neo4j.driver.TransactionCallback;
+import org.neo4j.driver.TransactionConfig;
 import org.neo4j.driver.Values;
 import org.neo4j.driver.exceptions.ClientException;
 import org.neo4j.driver.summary.ResultSummary;
@@ -43,6 +46,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.BDDMockito.given;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
 /**
@@ -64,6 +68,8 @@ class DefaultMigrationContextTests {
 				resultSummary);
 
 		Session session = mock(Session.class);
+		given(session.run("SHOW VERSION"))
+			.willThrow(new ClientException("Neo.ClientError.Statement.SyntaxError", "Invalid input 'VERSION'"));
 		given(session.run("EXPLAIN CALL dbms.procedures() YIELD name RETURN count(*)"))
 			.willThrow(new ClientException(Neo4jCodes.PROCEDURE_NOT_FOUND, "n/a"));
 		var record = mock(Record.class);
@@ -136,6 +142,80 @@ class DefaultMigrationContextTests {
 
 		SessionConfig newConfig = DefaultMigrationContext.copyIntoBuilder(sessionConfig).build();
 		assertThat(newConfig).isEqualTo(sessionConfig);
+	}
+
+	// SHOW VERSION decides, whatever the Bolt agent says.
+	@Test
+	void readTransactionsRunAsWriteTransactionsOnceMemgraphIsDetected() {
+
+		Session session = mock(Session.class, Answers.RETURNS_DEEP_STUBS);
+		given(session.run(anyString()).consume().server().agent()).willReturn("Neo4j/5.11.0");
+		given(session.run("SHOW VERSION").single().get(0).asString()).willReturn("3.17.0");
+		Driver driver = mock(Driver.class);
+		given(driver.session(any(SessionConfig.class))).willReturn(session);
+		TransactionCallback<Integer> callback = tx -> 1;
+
+		MigrationContext ctx = new DefaultMigrationContext(MigrationsConfig.defaultConfig(), driver);
+		try (Session before = ctx.getSchemaSession()) {
+			before.executeRead(callback);
+		}
+		verify(session).executeRead(callback);
+		verify(session, never()).executeWrite(callback);
+
+		assertThat(ctx.getConnectionDetails().getServerVersion()).isEqualTo("Memgraph/3.17.0");
+		try (Session after = ctx.getSchemaSession()) {
+			after.executeRead(callback);
+		}
+		verify(session).executeWrite(callback);
+		verify(session).executeRead(callback);
+	}
+
+	@Test
+	@SuppressWarnings("unchecked")
+	void memgraphDetectionReadsTheTargetDatabaseOnMain() {
+
+		Session session = mock(Session.class, Answers.RETURNS_DEEP_STUBS);
+		given(session.run("SHOW VERSION").single().get(0).asString()).willReturn("3.17.0");
+		given(session.executeWrite(any(TransactionCallback.class))).willReturn("memgraph");
+		Driver driver = mock(Driver.class);
+		given(driver.session(any(SessionConfig.class))).willReturn(session);
+
+		MigrationContext ctx = new DefaultMigrationContext(
+				MigrationsConfig.builder().withSchemaDatabase("schema").build(), driver);
+		assertThat(ctx.getConnectionDetails().getOptionalDatabaseName()).hasValue("memgraph");
+		verify(session, never()).executeRead(any(TransactionCallback.class));
+	}
+
+	// A Memgraph that refuses SHOW VERSION is no Neo4j: its error stands.
+	@Test
+	void memgraphErrorOnShowVersionIsThrown() {
+
+		Session session = mock(Session.class);
+		ClientException denied = new ClientException("Memgraph.ClientError.MemgraphError.MemgraphError", "denied");
+		given(session.run("SHOW VERSION")).willThrow(denied);
+		Driver driver = mock(Driver.class);
+		given(driver.session(any(SessionConfig.class))).willReturn(session);
+
+		MigrationContext ctx = new DefaultMigrationContext(MigrationsConfig.defaultConfig(), driver);
+		assertThatExceptionOfType(ClientException.class).isThrownBy(ctx::getConnectionDetails).isSameAs(denied);
+		verify(session, never()).run("EXPLAIN CALL dbms.procedures() YIELD name RETURN count(*)");
+	}
+
+	@Test
+	void readsOnWriterMapsTheConfiguredOverloadAndKeepsExceptions() {
+
+		Session session = mock(Session.class);
+		TransactionCallback<Integer> callback = tx -> 1;
+		TransactionConfig config = TransactionConfig.builder().withMetadata(Map.of("k", "v")).build();
+		ClientException failure = new ClientException("Memgraph.ClientError.MemgraphError.MemgraphError", "boom");
+		given(session.executeWrite(callback, config)).willThrow(failure);
+
+		Session wrapped = DefaultMigrationContext.DriverProxy.readsOnWriter(session);
+		assertThatExceptionOfType(ClientException.class).isThrownBy(() -> wrapped.executeRead(callback, config))
+			.isSameAs(failure);
+		verify(session).executeWrite(callback, config);
+		verify(session, never()).executeRead(callback, config);
+		assertThat(((DefaultMigrationContext.ReadsOnWriterSession) wrapped).original()).isSameAs(session);
 	}
 
 }

@@ -426,7 +426,8 @@ final class CatalogBasedMigration implements MigrationWithPreconditions {
 
 		try {
 			OperationContext operationContext = new OperationContext(neo4jVersion, neo4jEdition,
-					(VersionedCatalog) globalCatalog, context.getConfig(), context::getSession);
+					(VersionedCatalog) globalCatalog, context.getConfig(), context::getSession,
+					HBD.isMemgraph(context.getConnectionDetails()));
 
 			Counters counters = this.operations.stream()
 				.map(op -> op.execute(operationContext))
@@ -754,7 +755,12 @@ final class CatalogBasedMigration implements MigrationWithPreconditions {
 	}
 
 	record OperationContext(Neo4jVersion version, Neo4jEdition edition, VersionedCatalog catalog,
-			MigrationsConfig config, Supplier<Session> sessionSupplier) {
+			MigrationsConfig config, Supplier<Session> sessionSupplier, boolean memgraph) {
+
+		OperationContext(Neo4jVersion version, Neo4jEdition edition, VersionedCatalog catalog, MigrationsConfig config,
+				Supplier<Session> sessionSupplier) {
+			this(version, edition, catalog, config, sessionSupplier, false);
+		}
 	}
 
 	/**
@@ -1001,6 +1007,21 @@ final class CatalogBasedMigration implements MigrationWithPreconditions {
 	 */
 	static final class DefaultDropOperation extends AbstractItemBasedOperation implements DropOperation {
 
+		// Memgraph's DROP INDEX ON :L(p) without an order drops the descending index on
+		// :L(p) too.
+		private static String keepDescendingTwin(Session session, String drop) {
+			MemgraphDdl ddl = MemgraphDdl.parse(drop).orElse(null);
+			if (ddl == null || !ddl.kinds().contains(SchemaObject.Kind.DESC_PROPERTY)
+					|| drop.toUpperCase(Locale.ROOT).contains("WITH CONFIG")) {
+				return drop;
+			}
+			boolean twin = session.run("SHOW INDEX INFO")
+				.list(r -> SchemaObject.ofIndexRow(r.asMap()))
+				.stream()
+				.anyMatch(o -> o.kind() == SchemaObject.Kind.DESC_PROPERTY && ddl.matches(o));
+			return twin ? drop + " WITH CONFIG {\"order\": \"ASC\"}" : drop;
+		}
+
 		DefaultDropOperation(@Nullable MigrationVersion definedAt, @Nullable Name reference,
 				@Nullable CatalogItem<?> item, boolean idempotent) {
 			super(definedAt, reference, item, idempotent);
@@ -1013,10 +1034,15 @@ final class CatalogBasedMigration implements MigrationWithPreconditions {
 				CatalogItem<?> item = getRequiredItem(context.catalog);
 				Renderer<CatalogItem<?>> renderer = Renderer.get(Renderer.Format.CYPHER, item);
 				RenderConfig config = RenderConfig.drop()
-					.idempotent(this.idempotent)
+					.idempotent(this.idempotent && !context.memgraph)
 					.forVersionAndEdition(context.version, context.edition)
 					.withAdditionalOptions(context.config().getConstraintRenderingOptions());
 
+				if (context.memgraph) {
+					// Memgraph drops by definition only, and its drop is idempotent.
+					String drop = keepDescendingTwin(queryRunner, renderer.render(item, config.forMemgraph()));
+					return schemaCounters(queryRunner.run(drop).consume().counters());
+				}
 				if (this.idempotent && !context.version.hasIdempotentOperations()) {
 					config = config.ignoreName();
 					return drop(context, item, queryRunner, renderer, config, true);
