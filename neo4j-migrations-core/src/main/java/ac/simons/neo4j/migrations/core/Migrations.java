@@ -770,6 +770,22 @@ public final class Migrations {
 	}
 
 	/**
+	 * The error of a callback that failed.
+	 * @param callback the callback and its phase
+	 * @param ex what the callback threw
+	 * @return the error to throw
+	 */
+	static MigrationsException callbackFailure(String callback, Exception ex) {
+		String message = "Could not invoke " + callback + ".";
+		// The CLI prints a cause only for a database error; a Memgraph script error is
+		// complete text.
+		if (ex instanceof MemgraphScriptException) {
+			message = message + "\n" + ex.getMessage();
+		}
+		return new MigrationsException(message, ex);
+	}
+
+	/**
 	 * Invokes callbacks.
 	 * @param phase can be {@literal null}, no callback will be involved then
 	 */
@@ -785,7 +801,7 @@ public final class Migrations {
 				callback.on(event);
 			}
 			catch (Exception ex) {
-				throw new MigrationsException("Could not invoke " + toString(callback, phase) + ".", ex);
+				throw callbackFailure(toString(callback, phase), ex);
 			}
 			LOGGER.log(Level.INFO, logMessageSupplier(callback, phase));
 		});

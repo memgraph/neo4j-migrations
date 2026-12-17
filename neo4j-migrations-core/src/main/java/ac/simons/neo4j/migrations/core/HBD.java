@@ -77,6 +77,19 @@ final class HBD {
 	}
 
 	/**
+	 * Memgraph rejects schema, trigger, enum, TTL and similar statements in explicit
+	 * transactions before it executes them, so such a statement can be retried in an
+	 * auto-commit transaction.
+	 * @param ex the exception to check
+	 * @return {@literal true} if Memgraph refused the statement only because it ran in an
+	 * explicit transaction
+	 */
+	static boolean isMemgraphAutoCommitOnly(Neo4jException ex) {
+		return ex.code() != null && ex.code().startsWith("Memgraph.") && ex.getMessage() != null
+				&& ex.getMessage().contains("is not allowed in multicommand transactions");
+	}
+
+	/**
 	 * Runs a single schema statement: in a transaction function on Neo4j, in an
 	 * auto-commit transaction on Memgraph.
 	 * @param connectionDetails the connection details, to tell Memgraph from Neo4j
