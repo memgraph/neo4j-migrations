@@ -272,6 +272,19 @@ public final class Migrations {
 	}
 
 	/**
+	 * On Memgraph, names the first two migrations that run in a different order under
+	 * {@code SEMANTIC} and {@code LEXICOGRAPHIC} version sort order.
+	 * @return the refusal message, or empty when both orders agree or the database is not
+	 * Memgraph
+	 */
+	public Optional<String> getVersionOrderConflict() {
+		if (!HBD.isMemgraph(getConnectionDetails())) {
+			return Optional.empty();
+		}
+		return VersionOrderCheck.conflict(getMigrations().stream().map(Migration::getVersion).toList());
+	}
+
+	/**
 	 * Returns information about the context, the database, all applied and all pending
 	 * applications.
 	 * @return the chain of migrations.
