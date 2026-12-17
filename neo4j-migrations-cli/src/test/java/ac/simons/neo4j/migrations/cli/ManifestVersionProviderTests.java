@@ -30,7 +30,8 @@ class ManifestVersionProviderTests {
 		ManifestVersionProvider manifestVersionProvider = new ManifestVersionProvider();
 		String[] version = manifestVersionProvider.getVersion();
 		assertThat(version).hasSize(1);
-		assertThat(version[0]).matches("neo4j-migrations/(unknown|\\d+(?:\\.\\d+\\.\\d+)?(?:-SNAPSHOT)?)");
+		assertThat(version[0])
+			.matches("neo4j-migrations/(unknown|\\d+(?:\\.\\d+\\.\\d+)?(?:-memgraph\\.\\d+)?(?:-SNAPSHOT)?)");
 	}
 
 }
