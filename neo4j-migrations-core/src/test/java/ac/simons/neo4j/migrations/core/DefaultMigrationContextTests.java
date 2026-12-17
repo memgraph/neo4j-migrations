@@ -186,6 +186,21 @@ class DefaultMigrationContextTests {
 		verify(session, never()).executeRead(any(TransactionCallback.class));
 	}
 
+	// A Memgraph that refuses SHOW VERSION is no Neo4j: its error stands.
+	@Test
+	void memgraphErrorOnShowVersionIsThrown() {
+
+		Session session = mock(Session.class);
+		ClientException denied = new ClientException("Memgraph.ClientError.MemgraphError.MemgraphError", "denied");
+		given(session.run("SHOW VERSION")).willThrow(denied);
+		Driver driver = mock(Driver.class);
+		given(driver.session(any(SessionConfig.class))).willReturn(session);
+
+		MigrationContext ctx = new DefaultMigrationContext(MigrationsConfig.defaultConfig(), driver);
+		assertThatExceptionOfType(ClientException.class).isThrownBy(ctx::getConnectionDetails).isSameAs(denied);
+		verify(session, never()).run("EXPLAIN CALL dbms.procedures() YIELD name RETURN count(*)");
+	}
+
 	@Test
 	void readsOnWriterMapsTheConfiguredOverloadAndKeepsExceptions() {
 

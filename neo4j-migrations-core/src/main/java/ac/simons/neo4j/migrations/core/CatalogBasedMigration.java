@@ -1011,7 +1011,7 @@ final class CatalogBasedMigration implements MigrationWithPreconditions {
 		// :L(p) too.
 		private static String keepDescendingTwin(Session session, String drop) {
 			MemgraphDdl ddl = MemgraphDdl.parse(drop).orElse(null);
-			if (ddl == null || !ddl.kinds().contains(SchemaObject.Kind.DESC_PROPERTY) || ddl.kinds().size() == 1) {
+			if (ddl == null || !ddl.kinds().contains(SchemaObject.Kind.DESC_PROPERTY)) {
 				return drop;
 			}
 			boolean twin = session.run("SHOW INDEX INFO")

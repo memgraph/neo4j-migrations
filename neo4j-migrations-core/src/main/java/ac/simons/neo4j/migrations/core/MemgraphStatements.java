@@ -190,8 +190,11 @@ final class MemgraphStatements {
 		List<String> lines = new ArrayList<>();
 		lines.add(causeLine);
 		if (failed > 1) {
-			lines.add((failed == 2) ? "Statement 1 ran before statement 2 failed."
-					: String.format("Statements 1 to %d ran before statement %d failed.", failed - 1, failed));
+			lines.add(switch (failed) {
+				case 2 -> "Statement 1 ran before statement 2 failed.";
+				case 3 -> "Statements 1 and 2 ran before statement 3 failed.";
+				default -> String.format("Statements 1 to %d ran before statement %d failed.", failed - 1, failed);
+			});
 		}
 		// Committed Memgraph-only statements have nothing a revert could drop.
 		if (!revert.dropped().isEmpty()) {

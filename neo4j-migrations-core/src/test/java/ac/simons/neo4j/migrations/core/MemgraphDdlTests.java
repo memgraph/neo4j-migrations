@@ -65,6 +65,14 @@ class MemgraphDdlTests {
 					CREATE CONSTRAINT FOR (n:K) REQUIRE (n.a, n.b) IS UNIQUE   | false | UNIQUE                       | K | [a,b] | -
 					CREATE CONSTRAINT c FOR (n:K) REQUIRE n.p IS NOT NULL      | false | EXISTS                       | K | [p]   | -
 					CREATE CONSTRAINT FOR (n:K) REQUIRE n.p IS :: STRING       | false | TYPED                        | K | [p]   | -
+					CREATE INDEX ON :L(p) WITH CONFIG {"order": "DE\\u0053C"} | false | LABEL_PROPERTY,DESC_PROPERTY | L | [p] | -
+					CREATE TEXT INDEX`t`ON :L                                  | false | TEXT                         | L | []    | t
+					CREATE TEXT EDGE INDEX`t`ON :T                             | false | EDGE_TEXT                    | T | []    | t
+					CREATE VECTOR INDEX`v`ON :L(p)WITH CONFIG {"dimension": 2} | false | VECTOR                       | L | [p]   | v
+					DROP TEXT INDEX`t`                                         | true  | TEXT,EDGE_TEXT               | - | []    | t
+					CREATE INDEX`i`FOR (n:L) ON (n.p)                          | false | LABEL_PROPERTY               | L | [p]   | -
+					CREATE CONSTRAINT ON (`n`:K) ASSERT`n`.p IS UNIQUE         | false | UNIQUE                       | K | [p]   | -
+					CREATE INDEX FOR ()—[r:R]—() ON (r.p)          | false | EDGE_TYPE_PROPERTY           | R | [p]   | -
 					""")
 	void readsEachForm(String statement, boolean drop, String kinds, String label, String properties, String name) {
 		MemgraphDdl ddl = MemgraphDdl.parse(statement).orElseThrow();

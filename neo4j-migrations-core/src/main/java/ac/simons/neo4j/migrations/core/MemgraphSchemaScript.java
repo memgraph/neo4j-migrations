@@ -151,8 +151,8 @@ final class MemgraphSchemaScript {
 					continue;
 				}
 				if (!memgraphOnly.isEmpty()) {
-					// Any other error (a parse error) is the statement's own; nothing ran
-					// yet.
+					// Any other error (a parse error) is the statement's own; nothing
+					// ran.
 					if (!(schemaRejection || MemgraphStatements.isReadModeRefusal(ex))) {
 						throw ex;
 					}
@@ -260,10 +260,8 @@ final class MemgraphSchemaScript {
 		throw new MemgraphScriptException(MemgraphStatements.nameInUse(this.subject, number, name, holder));
 	}
 
-	// Snapshot S(i) after statement i. Of what appeared, it created the objects it names,
-	// unless it reported AlreadyExists (D2) or is a DROP; of what vanished, a DROP
-	// dropped
-	// the objects it names. Everything else is another session's.
+	// Of what appeared since the last snapshot, a CREATE owns the objects it names unless
+	// it was a no-op; of what vanished, a DROP owns them. The rest is another session's.
 	private void afterSchemaStatement(Set<SchemaObject> after) {
 		List<SchemaObject> appeared = MemgraphSchema.minus(after, this.before);
 		List<SchemaObject> vanished = MemgraphSchema.minus(this.before, after);
@@ -295,10 +293,14 @@ final class MemgraphSchemaScript {
 	// ran and the statements that undo each change.
 	private String unrecognised(List<SchemaObject> appeared, List<SchemaObject> vanished, Set<SchemaObject> after) {
 		List<String> changes = new ArrayList<>();
-		appeared.forEach(o -> changes.add("created " + o.describe() + undo(o.renderDrop(after))));
-		vanished.forEach(o -> changes.add("dropped " + o.describe() + undo(o.renderCreate())));
+		// Only what the migration changed needs an undo: an object that existed before it
+		// is back, one it created is gone.
+		appeared.forEach(o -> changes.add("created " + o.describe() + (this.initial.contains(o)
+				? " (existed before the " + this.subject.kind() + ")" : undo(o.renderDrop(after)))));
+		vanished.forEach(o -> changes.add("dropped " + o.describe() + (this.initial.contains(o) ? undo(o.renderCreate())
+				: " (did not exist before the " + this.subject.kind() + ")")));
 		String head = String.format(
-				"Statement %d is no index or constraint statement the tool knows, so the tool" + " did not revert it.",
+				"Statement %d is no index or constraint statement the tool knows, so the tool did not revert it.",
 				this.current);
 		if (changes.isEmpty()) {
 			return head + " No schema change was seen while it ran.";
@@ -415,10 +417,8 @@ final class MemgraphSchemaScript {
 				MemgraphStatements.causeLine(this.subject, this.current, cause), this.current, revert), cause);
 	}
 
-	// Memgraph answers a DROP of a missing object and some failed CREATEs with a
-	// notification, not an error: an object still present after its DROP, or missing
-	// after
-	// its CREATE, moves to the failed statements.
+	// Memgraph answers some failed revert statements with a notification, not an error:
+	// an object still present after its DROP, or missing after its CREATE, failed.
 	private void checkReverted(Map<SchemaObject, String> sent, Map<SchemaObject, String> recreated,
 			List<MemgraphStatements.FailedStatement> failed, List<String> notes, RuntimeException cause) {
 		if (sent.isEmpty() && recreated.isEmpty()) {

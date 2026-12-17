@@ -58,9 +58,9 @@ record MemgraphDdl(boolean drop, Set<Kind> kinds, @Nullable String label, List<S
 
 	private static final Pattern ID_PATTERN = Pattern.compile(ID);
 
-	private static final Pattern DESC = Pattern.compile("(?:\"order\"|'order'|order):(?:\"DESC\"|'DESC')(?:[,}])");
+	private static final Pattern DESC = Pattern.compile("\\{(?:\"order\"|'order'|order):(?:\"DESC\"|'DESC')}");
 
-	private static final Pattern ASC = Pattern.compile("(?:\"order\"|'order'|order):(?:\"ASC\"|'ASC')(?:[,}])");
+	private static final Pattern ASC = Pattern.compile("\\{(?:\"order\"|'order'|order):(?:\"ASC\"|'ASC')}");
 
 	private static final Set<Kind> INDEX_KINDS = EnumSet.of(Kind.LABEL, Kind.LABEL_PROPERTY, Kind.DESC_PROPERTY,
 			Kind.GLOBAL_PROPERTY, Kind.EDGE_TYPE, Kind.EDGE_TYPE_PROPERTY, Kind.EDGE_PROPERTY, Kind.POINT, Kind.TEXT,
@@ -168,14 +168,21 @@ record MemgraphDdl(boolean drop, Set<Kind> kinds, @Nullable String label, List<S
 				return true;
 			}
 		}
-		return Objects.equals(this.label, object.label()) && this.properties.size() == object.properties().size()
-				&& new HashSet<>(this.properties).equals(new HashSet<>(object.properties()));
+		if (!Objects.equals(this.label, object.label())) {
+			return false;
+		}
+		// Memgraph keeps :L(a, b) and :L(b, a) apart, but lists a unique constraint's
+		// properties in its own order.
+		return (object.kind() == Kind.UNIQUE)
+				? new HashSet<>(this.properties).equals(new HashSet<>(object.properties()))
+				: this.properties.equals(object.properties());
 	}
 
 	/**
 	 * The statement without comments, with Memgraph's whitespace characters read as
-	 * whitespace, without whitespace next to punctuation, one space between words and no
-	 * trailing semicolon. Quoted names and strings stay as they are.
+	 * whitespace and its dash characters as {@code -}, without whitespace next to
+	 * punctuation, one space between words and quoted tokens, and no trailing semicolon.
+	 * Quoted names and strings stay as they are.
 	 * @param statement a statement
 	 * @return the canonical spelling
 	 */
@@ -183,6 +190,7 @@ record MemgraphDdl(boolean drop, Set<Kind> kinds, @Nullable String label, List<S
 		StringBuilder out = new StringBuilder(statement.length());
 		int n = statement.length();
 		boolean gap = false;
+		boolean afterQuoted = false;
 		int i = 0;
 		while (i < n) {
 			char c = statement.charAt(i);
@@ -204,12 +212,22 @@ record MemgraphDdl(boolean drop, Set<Kind> kinds, @Nullable String label, List<S
 				++i;
 				continue;
 			}
-			if (gap && !out.isEmpty() && isWordChar(out.charAt(out.length() - 1)) && isWordChar(c)) {
+			c = isDash(c) ? '-' : c;
+			boolean quoted = c == '`' || c == '\'' || c == '"';
+			// INDEX`t`ON is three tokens to Memgraph's lexer.
+			if ((gap || quoted || afterQuoted) && !out.isEmpty() && isWordChar(out.charAt(out.length() - 1))
+					&& isWordChar(c)) {
 				out.append(' ');
 			}
 			gap = false;
-			int end = (c == '`' || c == '\'' || c == '"') ? endOfQuoted(statement, i) : i + 1;
-			out.append(statement, i, end);
+			afterQuoted = quoted;
+			int end = quoted ? endOfQuoted(statement, i) : i + 1;
+			if (quoted) {
+				out.append(statement, i, end);
+			}
+			else {
+				out.append(c);
+			}
 			i = end;
 		}
 		while (!out.isEmpty() && out.charAt(out.length() - 1) == ';') {
@@ -223,6 +241,12 @@ record MemgraphDdl(boolean drop, Set<Kind> kinds, @Nullable String label, List<S
 		return c >= '\u0009' && c <= '\r' || c >= '\u001C' && c <= ' ' || c == '\u00A0' || c == '\u1680'
 				|| c == '\u180E' || c >= '\u2000' && c <= '\u200A' || c == '\u2028' || c == '\u2029' || c == '\u202F'
 				|| c == '\u205F' || c == '\u3000';
+	}
+
+	// DashPart of Memgraph's lexer.
+	private static boolean isDash(char c) {
+		return c == '\u00AD' || c >= '\u2010' && c <= '\u2015' || c == '\u2212' || c == '\uFE58' || c == '\uFE63'
+				|| c == '\uFF0D';
 	}
 
 	private static boolean isWordChar(char c) {
@@ -256,13 +280,19 @@ record MemgraphDdl(boolean drop, Set<Kind> kinds, @Nullable String label, List<S
 		if (m.group(3) == null) {
 			return EnumSet.of(Kind.LABEL);
 		}
-		String config = (m.group(4) != null) ? m.group(4) : "";
-		if (DESC.matcher(config).find()) {
+		boolean drop = "DROP".equalsIgnoreCase(m.group(1));
+		if (m.group(4) == null) {
+			// A CREATE without an order is ascending; a DROP drops both orders.
+			return drop ? EnumSet.of(Kind.LABEL_PROPERTY, Kind.DESC_PROPERTY) : EnumSet.of(Kind.LABEL_PROPERTY);
+		}
+		if (DESC.matcher(m.group(4)).matches()) {
 			return EnumSet.of(Kind.DESC_PROPERTY);
 		}
-		// A DROP without an order drops both orders.
-		boolean both = "DROP".equalsIgnoreCase(m.group(1)) && !ASC.matcher(config).find();
-		return both ? EnumSet.of(Kind.LABEL_PROPERTY, Kind.DESC_PROPERTY) : EnumSet.of(Kind.LABEL_PROPERTY);
+		if (ASC.matcher(m.group(4)).matches()) {
+			return EnumSet.of(Kind.LABEL_PROPERTY);
+		}
+		// Memgraph evaluates the map (escapes, parameters): either order.
+		return EnumSet.of(Kind.LABEL_PROPERTY, Kind.DESC_PROPERTY);
 	}
 
 	private static MemgraphDdl ddl(Matcher m, Set<Kind> kinds, int label, int properties, int name) {

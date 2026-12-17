@@ -206,6 +206,7 @@ class MemgraphSchemaTests {
 			textBlock = """
 					CREATE INDEX ON :C(a, b)                                        | label+property     | C   | [a,b] | true
 					CREATE INDEX ON :C(a, b)                                        | label              | C   | -     | false
+					CREATE INDEX ON :C(a, b)                                        | label+property     | C   | [b,a] | false
 					CREATE INDEX ON :C(a, b)                                        | label+property     | O5  | o     | false
 					CREATE INDEX ON :C(a, b)                                        | label+property     | C   | a     | false
 					CREATE INDEX FOR (n:D) ON (n.p)                                 | label+property     | D   | p     | true
@@ -257,6 +258,7 @@ class MemgraphSchemaTests {
 			CREATE CONSTRAINT IF NOT EXISTS FOR (n:K) REQUIRE n.a IS UNIQUE | exists    | K | a     | false
 			CREATE CONSTRAINT ON (n:K) ASSERT n.a, n.b IS UNIQUE            | unique    | K | [a,b] | true
 			CREATE CONSTRAINT ON (n:K) ASSERT n.a, n.b IS UNIQUE            | unique    | K | [a]   | false
+			CREATE CONSTRAINT ON (n:K) ASSERT n.a, n.b IS UNIQUE            | unique    | K | [b,a] | true
 			CREATE CONSTRAINT ON (n:K) ASSERT EXISTS (n.c)                  | exists    | K | c     | true
 			CREATE CONSTRAINT ON (n:K) ASSERT n.d IS TYPED INTEGER          | data_type | K | d     | true
 			CREATE CONSTRAINT ON (n:K) ASSERT n.d IS TYPED INTEGER          | exists    | K | d     | false

@@ -101,7 +101,7 @@ class MemgraphSchemaScriptTests {
 		assertThat(fake.constraints).isEmpty();
 		assertThat(thrown).isInstanceOf(MigrationsException.class).hasCause(VIOLATION).hasMessage("""
 				Migration 001, statement 3: Unable to create unique constraint :Dup(u)
-				Statements 1 to 2 ran before statement 3 failed.
+				Statements 1 and 2 ran before statement 3 failed.
 				Revert: dropped existence constraint :K(b), index :D(p).
 				No history entry was written for 001.""");
 	}
@@ -153,7 +153,7 @@ class MemgraphSchemaScriptTests {
 		assertThat(fake.constraints).containsExactly(EXISTS_KB);
 		assertThat(thrown).hasMessage("""
 				Migration 001, statement 3: Unable to create unique constraint :Dup(u)
-				Statements 1 to 2 ran before statement 3 failed.
+				Statements 1 and 2 ran before statement 3 failed.
 				Revert: dropped unique constraint :K(a).
 				Revert incomplete. Run these by hand before the next migrate:
 				  DROP CONSTRAINT ON (n:K) ASSERT EXISTS (n.b);  (DROP failed: %s)
@@ -211,7 +211,7 @@ class MemgraphSchemaScriptTests {
 		assertThat(fake.indexes).isEmpty();
 		assertThat(thrown).hasMessage("""
 				Migration 001, statement 3: Unable to create unique constraint :Dup(u)
-				Statements 1 to 2 ran before statement 3 failed.
+				Statements 1 and 2 ran before statement 3 failed.
 				Revert: dropped index :D(p).
 				Dropped by another session during the migration, not restored: index :Other(z).
 				No history entry was written for 001.""");
@@ -232,7 +232,7 @@ class MemgraphSchemaScriptTests {
 		assertThat(fake.drops()).isEmpty();
 		assertThat(thrown).hasMessage("""
 				Migration 001, statement 3: Unable to create unique constraint :Dup(u)
-				Statements 1 to 2 ran before statement 3 failed.
+				Statements 1 and 2 ran before statement 3 failed.
 				Revert: nothing to drop.
 				Dropped by another session during the migration, not restored: index :D(p).
 				No history entry was written for 001.""");
@@ -270,7 +270,7 @@ class MemgraphSchemaScriptTests {
 		assertThat(fake.drops()).containsExactly("DROP INDEX ON :R(p)");
 		assertThat(thrown).hasMessage("""
 				Migration 001, statement 3: Unable to create unique constraint :Dup(u)
-				Statements 1 to 2 ran before statement 3 failed.
+				Statements 1 and 2 ran before statement 3 failed.
 				Revert: dropped index :R(p).
 				Not reverted (the tool cannot drop this kind): label+future index :O.
 				No history entry was written for 001.""");
@@ -332,12 +332,31 @@ class MemgraphSchemaScriptTests {
 		assertThat(fake.drops()).containsExactly("DROP INDEX ON :D(p)");
 		assertThat(thrown).hasMessage("""
 				Migration 001, statement 3: Unable to create unique constraint :Dup(u)
-				Statements 1 to 2 ran before statement 3 failed.
+				Statements 1 and 2 ran before statement 3 failed.
 				Revert: dropped index :D(p).
 				Statement 2 is no index or constraint statement the tool knows, so the tool did not revert it. \
 				Changes seen while it ran (its own or another session's), to revert by hand: \
 				created index :E(p) (undo: DROP INDEX ON :E(p)).
 				No history entry was written for 001.""");
+	}
+
+	// An unknown statement that recreates an object the script dropped needs no undo.
+	@Test
+	void unknownStatementGivesNoUndoForAnObjectThatExistedBefore() {
+		Fake fake = failingOnDup();
+		fake.indexes.add(INDEX_EP);
+		fake.ddl("DROP INDEX ON :E(p)", f -> f.indexes.remove(INDEX_EP));
+		fake.read("CREATE FUTURE INDEX ON :E(p)", f -> {
+			throw new ClientException("Memgraph.ClientError.MemgraphError.MemgraphError",
+					"Index manipulation is not allowed in multicommand transactions.");
+		});
+		fake.ddl("CREATE FUTURE INDEX ON :E(p)", f -> f.indexes.add(INDEX_EP));
+
+		Throwable thrown = fake.execute("DROP INDEX ON :E(p)", "CREATE FUTURE INDEX ON :E(p)", DUP);
+
+		assertThat(fake.sent).noneMatch(q -> q.startsWith("CREATE INDEX"));
+		assertThat(thrown)
+			.hasMessageContaining("to revert by hand: created index :E(p) (existed before the migration).");
 	}
 
 	private static Fake failingOnDup() {
@@ -377,7 +396,7 @@ class MemgraphSchemaScriptTests {
 		assertThat(fake.indexes).containsExactly(INDEX_DP);
 		assertThat(thrown).hasMessage("""
 				Migration 001, statement 3: Unable to create unique constraint :Dup(u)
-				Statements 1 to 2 ran before statement 3 failed.
+				Statements 1 and 2 ran before statement 3 failed.
 				Revert: dropped index :E(p).
 				Revert: recreated what the migration dropped: index :D(p).
 				No history entry was written for 001.""");
@@ -594,7 +613,7 @@ class MemgraphSchemaScriptTests {
 
 		assertThat(thrown).hasMessage("""
 				Migration 001, statement 3: Unable to create unique constraint :Dup(u)
-				Statements 1 to 2 ran before statement 3 failed.
+				Statements 1 and 2 ran before statement 3 failed.
 				Revert: dropped index :E(p), index :D(p).
 				Dropped by another session during the migration, not restored: index :Other(z).
 				No history entry was written for 001.""");
@@ -613,7 +632,7 @@ class MemgraphSchemaScriptTests {
 
 		assertThat(thrown).hasMessage("""
 				Migration 001, statement 3: Unable to create unique constraint :Dup(u)
-				Statements 1 to 2 ran before statement 3 failed.
+				Statements 1 and 2 ran before statement 3 failed.
 				Revert: dropped index :E(p).
 				Dropped by another session during the migration, not restored: index :D(p).
 				No history entry was written for 001.""");
@@ -688,7 +707,7 @@ class MemgraphSchemaScriptTests {
 		assertThat(thrown).hasMessage(
 				"""
 						Migration 001, statement 3: Unable to create unique constraint :Dup(u)
-						Statements 1 to 2 ran before statement 3 failed.
+						Statements 1 and 2 ran before statement 3 failed.
 						Revert: dropped vector index vec :E(emb) (dimension 3, metric l2sq, scalar kind f32).
 						Dropped by the migration, not restored: vector index vec :E(emb) (dimension 2, metric l2sq, scalar kind f32).
 						No history entry was written for 001.""");
@@ -729,7 +748,7 @@ class MemgraphSchemaScriptTests {
 		assertThat(thrown).hasMessage(
 				"""
 						Migration 001, statement 3: Unable to create unique constraint :Dup(u)
-						Statements 1 to 2 ran before statement 3 failed.
+						Statements 1 and 2 ran before statement 3 failed.
 						Revert: dropped index :E(p).
 						Dropped by the migration, not restored: vector index vec :E(emb) (dimension 2, metric l2sq, scalar kind f32).
 						No history entry was written for 001.""");
@@ -749,7 +768,7 @@ class MemgraphSchemaScriptTests {
 
 		assertThat(thrown).hasMessage("""
 				Migration 001, statement 3: Unable to create unique constraint :Dup(u)
-				Statements 1 to 2 ran before statement 3 failed.
+				Statements 1 and 2 ran before statement 3 failed.
 				Revert: dropped index :E(p).
 				Revert: recreated what the migration dropped: index :D(p).
 				Dropped by another session during the migration, not restored: index :Other(z).
@@ -767,7 +786,7 @@ class MemgraphSchemaScriptTests {
 
 		assertThat(thrown).hasMessage("""
 				Migration 001, statement 3: Unable to create unique constraint :Dup(u)
-				Statements 1 to 2 ran before statement 3 failed.
+				Statements 1 and 2 ran before statement 3 failed.
 				Revert: recreated what the migration dropped: index :E(p).
 				Dropped by another session during the migration, not restored: index :D(p).
 				No history entry was written for 001.""");
@@ -920,6 +939,20 @@ class MemgraphSchemaScriptTests {
 		assertThat(thrown).isInstanceOf(MigrationsException.class)
 			.hasMessage(
 					"Migration 001, statement 1: the name txt is already used by text index txt :Other, so Memgraph did not create the index. Use another name.");
+	}
+
+	@Test
+	void edgeTextIndexNameHeldByAnotherIndexFails() {
+		Fake fake = new Fake();
+		fake.indexes.add(TEXT_OTHER);
+		fake.ddl("CREATE TEXT EDGE INDEX `txt`ON :R",
+				f -> f.notify("IndexAlreadyExists", "Text index on edge type R with name txt already exists."));
+
+		Throwable thrown = fake.execute("CREATE TEXT EDGE INDEX `txt`ON :R");
+
+		assertThat(thrown).isInstanceOf(MigrationsException.class)
+			.hasMessageStartingWith(
+					"Migration 001, statement 1: the name txt is already used by text index txt :Other");
 	}
 
 	@Test

@@ -215,7 +215,7 @@ class MemgraphStatementsTests {
 			.isEqualTo(
 					"""
 							Migration 001, statement 3: boom
-							Statements 1 to 2 ran before statement 3 failed.
+							Statements 1 and 2 ran before statement 3 failed.
 							Revert: dropped unique constraint :K(a), index :R(p).
 							Revert incomplete. Run these by hand before the next migrate:
 							  DROP CONSTRAINT ON (n:K) ASSERT EXISTS (n.b);  (DROP failed: Cannot get read-only access to the storage. Try stopping other parallel queries.)
@@ -264,7 +264,7 @@ class MemgraphStatementsTests {
 						List.of(), List.of(), List.of("vector index vec :E(emb)"), List.of(), List.of())))
 			.isEqualTo("""
 					Migration 001, statement 3: boom
-					Statements 1 to 2 ran before statement 3 failed.
+					Statements 1 and 2 ran before statement 3 failed.
 					Revert: recreated what the migration dropped: index :D(p).
 					Revert incomplete. Run these by hand before the next migrate:
 					  CREATE CONSTRAINT ON (n:K) ASSERT n.a IS UNIQUE;  (CREATE failed: violated)
