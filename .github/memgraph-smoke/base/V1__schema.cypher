@@ -1,0 +1,2 @@
+CREATE INDEX ON :Person(name);
+CREATE CONSTRAINT ON (n:Person) ASSERT n.id IS UNIQUE;

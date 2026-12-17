@@ -1,0 +1,135 @@
+name: memgraph-release
+
+# Builds the static Linux x86_64 native CLI and the JVM CLI of the Memgraph fork and smoke-tests the native binary
+# on Debian, on each pull request, push to main and manual run. A tag <upstream release>-memgraph.<n> also creates
+# a draft GitHub release; a maintainer publishes it.
+on:
+  pull_request:
+    paths:
+      - '.github/**'
+      - 'neo4j-migrations-core/src/main/**'
+      - 'neo4j-migrations-cli/**'
+      - '**/pom.xml'
+  push:
+    branches:
+      - main
+    tags:
+      - '*-memgraph.*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  MEMGRAPH_IMAGE: memgraph/memgraph@sha256:ef5353310857d9f3b7d706b5648dc52dd11d9bd8f0864304ba6ce9e533166ac7 # 3.15.0
+
+jobs:
+  jvm:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - uses: actions/setup-java@c1e323688fd81a25caa38c78aa6df2d33d3e20d9 # v4.8.0
+        with:
+          distribution: zulu
+          java-version: 25
+      - name: Check the tag against the project version
+        if: github.ref_type == 'tag'
+        run: |
+          version=$(./mvnw -q -DforceStdout help:evaluate -Dexpression=project.version)
+          [ "$version" = "$GITHUB_REF_NAME" ] || { echo "tag $GITHUB_REF_NAME != project.version $version"; exit 1; }
+      - name: Package the JVM CLI
+        run: ./mvnw --no-transfer-progress -DskipTests -pl :neo4j-migrations-cli -am package
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: cli-jvm
+          path: neo4j-migrations-cli/target/neo4j-migrations-*.zip
+
+  native:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - uses: graalvm/setup-graalvm@aa9f8f0403ea5923f3136e7d965d41f98c28ac37 # 1.6.11
+        with:
+          distribution: graalvm-community
+          version: '25.6.5.1'
+          java-version: 25
+          native-image-musl: true
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build the native CLI
+        run: ./mvnw --no-transfer-progress -Pnative -DskipTests -pl :neo4j-migrations-cli -am package
+      - name: Check the binary is static and runs
+        run: |
+          bin=neo4j-migrations-cli/target/neo4j-migrations
+          if readelf -lW "$bin" | grep -q INTERP; then echo "has a program interpreter"; exit 1; fi
+          if readelf -dW "$bin" | grep -q NEEDED; then echo "needs shared libraries"; exit 1; fi
+          "$bin" -V
+      - name: Keep only the native zip
+        run: |
+          cd neo4j-migrations-cli/target
+          ls neo4j-migrations-*-linux-x86_64.zip
+          sha256sum neo4j-migrations-*-linux-x86_64.zip > native.sha256
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: cli-native-linux-x86_64
+          path: |
+            neo4j-migrations-cli/target/neo4j-migrations-*-linux-x86_64.zip
+            neo4j-migrations-cli/target/native.sha256
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: sbom
+          path: target/bom.*
+          if-no-files-found: error
+
+  smoke:
+    needs: native
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: debian:bookworm-slim
+            args: ''
+          - image: debian:trixie-slim
+            args: '--memory=256m'
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+      - uses: actions/setup-java@c1e323688fd81a25caa38c78aa6df2d33d3e20d9 # v4.8.0
+        with:
+          distribution: zulu
+          java-version: 25
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: cli-native-linux-x86_64
+          path: dist
+      - name: Smoke test on ${{ matrix.image }}
+        run: bash .github/memgraph-smoke/run.sh dist/neo4j-migrations-*-linux-x86_64.zip ${{ matrix.image }} ${{ matrix.args }}
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: [ jvm, smoke ]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Verify the native zip and write checksums
+        run: |
+          cd dist
+          sha256sum -c native.sha256
+          sha256sum neo4j-migrations-*.zip bom.* > checksums_sha256.txt
+          cat checksums_sha256.txt
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: dist/neo4j-migrations-*.zip
+      - name: Create a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
+            --title "$GITHUB_REF_NAME" --notes "Memgraph fork of neo4j-migrations, based on upstream ${GITHUB_REF_NAME%%-memgraph.*}." \
+            dist/neo4j-migrations-*.zip dist/checksums_sha256.txt dist/bom.*
