@@ -17,12 +17,10 @@ package ac.simons.neo4j.migrations.core;
 
 import java.util.Arrays;
 import java.util.Collection;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
-import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -336,51 +334,6 @@ record SchemaObject(Kind kind, String type, @Nullable String label, List<String>
 	boolean isConstraint() {
 		return this.kind == Kind.UNIQUE || this.kind == Kind.EXISTS || this.kind == Kind.TYPED
 				|| (this.kind == Kind.UNKNOWN && this.dataType != null);
-	}
-
-	/**
-	 * Whether this object is the one a CREATE or DROP statement names. The statement's
-	 * keywords decide the kind; label, properties and, for a named kind, the name must
-	 * match.
-	 * @param target what the statement names
-	 * @return true if the statement creates or drops this object
-	 */
-	boolean matches(MemgraphStatements.Target target) {
-		Set<String> k = target.keywords();
-		boolean edge = k.contains("EDGE");
-		boolean special = edge || k.contains("POINT") || k.contains("TEXT") || k.contains("VECTOR");
-		boolean kindMatches = switch (this.kind) {
-			case LABEL, LABEL_PROPERTY, DESC_PROPERTY -> k.contains("INDEX") && !special && !k.contains("GLOBAL");
-			case GLOBAL_PROPERTY -> k.contains("INDEX") && k.contains("GLOBAL") && !edge;
-			case EDGE_TYPE, EDGE_TYPE_PROPERTY ->
-				k.contains("INDEX") && edge && !k.contains("GLOBAL") && !k.contains("TEXT") && !k.contains("VECTOR");
-			case EDGE_PROPERTY -> k.contains("INDEX") && edge && k.contains("GLOBAL");
-			case POINT -> k.contains("POINT");
-			case TEXT -> k.contains("TEXT") && !edge;
-			// DROP TEXT INDEX name and DROP VECTOR INDEX name have no EDGE.
-			case EDGE_TEXT -> k.contains("TEXT") && (edge || target.label() == null);
-			case VECTOR -> k.contains("VECTOR") && !edge;
-			case EDGE_VECTOR -> k.contains("VECTOR") && (edge || target.label() == null);
-			case UNIQUE -> k.contains("CONSTRAINT") && k.contains("UNIQUE");
-			case EXISTS -> k.contains("CONSTRAINT") && (k.contains("EXISTS") || k.contains("NULL"))
-					&& !k.contains("UNIQUE") && !k.contains("TYPED");
-			case TYPED -> k.contains("CONSTRAINT") && k.contains("TYPED");
-			case UNKNOWN -> false;
-		};
-		if (!kindMatches) {
-			return false;
-		}
-		boolean named = this.kind == Kind.TEXT || this.kind == Kind.EDGE_TEXT || this.kind == Kind.VECTOR
-				|| this.kind == Kind.EDGE_VECTOR;
-		if (named && target.name() != null && !target.name().equals(this.name)) {
-			return false;
-		}
-		if (named && target.label() == null) {
-			// DROP TEXT INDEX name, DROP VECTOR INDEX name.
-			return target.name() != null;
-		}
-		return Objects.equals(this.label, target.label()) && this.properties.size() == target.properties().size()
-				&& new HashSet<>(this.properties).equals(new HashSet<>(target.properties()));
 	}
 
 	private static String quote(String name) {

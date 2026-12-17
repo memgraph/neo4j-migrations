@@ -173,26 +173,17 @@ final class DefaultMigrationContext implements MigrationContext {
 	// We cannot jump on GQL codes here easily, given we want to keep support for 4.4 and
 	// older
 	// servers. They don't have those error codes, and the method would just blow up.
-	// Returns null on Memgraph: it names itself in the Bolt agent unless
-	// --bolt-server-name-for-init overrides it, and its error codes start with
-	// "Memgraph.".
 	@SuppressWarnings("deprecation")
-	private @Nullable Boolean hasDbmsProcedures() {
+	private boolean hasDbmsProcedures() {
 
 		try (Session session = this.getSchemaSession()) {
 			ResultSummary consume = session.run("EXPLAIN CALL dbms.procedures() YIELD name RETURN count(*)").consume();
-			if (consume.server().agent().contains("Memgraph")) {
-				return null;
-			}
 			return consume.notifications()
 				.stream()
 				.map(Notification::code)
 				.noneMatch(Neo4jCodes.FEATURE_DEPRECATION_WARNING::equals);
 		}
 		catch (ClientException ex) {
-			if (ex.code() != null && ex.code().startsWith("Memgraph.")) {
-				return null;
-			}
 			if (Neo4jCodes.PROCEDURE_NOT_FOUND.equals(ex.code())) {
 				return false;
 			}
@@ -200,10 +191,22 @@ final class DefaultMigrationContext implements MigrationContext {
 		}
 	}
 
-	private ConnectionDetails getMemgraphConnectionDetails() {
+	// SHOW VERSION answers on Memgraph only: Neo4j has no such statement.
+	private Optional<String> memgraphVersion() {
+		try (Session session = this.getSchemaSession()) {
+			return Optional.of(session.run("SHOW VERSION").single().get(0).asString());
+		}
+		catch (ClientException ex) {
+			if (ex.code() != null && ex.code().startsWith("Memgraph.")) {
+				throw ex;
+			}
+			return Optional.empty();
+		}
+	}
+
+	private ConnectionDetails getMemgraphConnectionDetails(String version) {
 		try (Session session = this.getSchemaSession()) {
 			// SHOW statements are auto-commit only on Memgraph.
-			String version = session.run("SHOW VERSION").single().get(0).asString();
 			Value user = session.run("SHOW CURRENT USER").single().get(0);
 			String database = session.run("SHOW DATABASE").single().get(0).asString();
 			ServerInfo serverInfo = session.run("RETURN 1").consume().server();
@@ -216,16 +219,16 @@ final class DefaultMigrationContext implements MigrationContext {
 
 	private ConnectionDetails getConnectionDetails0() {
 
-		Boolean dbmsProcedures = hasDbmsProcedures();
-		if (dbmsProcedures == null) {
+		Optional<String> memgraphVersion = memgraphVersion();
+		if (memgraphVersion.isPresent()) {
 			// Memgraph HA routes reads to replicas, which can lag behind main or be down:
 			// read transactions of later sessions run as write transactions on main.
 			this.driverProxy.readsOnWriter = true;
-			return getMemgraphConnectionDetails();
+			return getMemgraphConnectionDetails(memgraphVersion.get());
 		}
 
 		TransactionCallback<ExtendedResultSummary> extendedResultSummaryTransactionWork;
-		if (dbmsProcedures) {
+		if (hasDbmsProcedures()) {
 			extendedResultSummaryTransactionWork = tx -> {
 				Result result = tx.run("""
 						CALL dbms.procedures() YIELD name

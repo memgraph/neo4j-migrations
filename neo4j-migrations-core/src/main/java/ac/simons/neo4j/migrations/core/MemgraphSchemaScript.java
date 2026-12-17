@@ -66,9 +66,12 @@ final class MemgraphSchemaScript {
 
 	private final Set<SchemaObject> foreignDrops = new LinkedHashSet<>();
 
-	// New objects after a successful CREATE that the statement does not name and that are
-	// not the only new object: the statement's own or another session's.
+	// New objects after a CREATE that the statement does not name: another session's.
 	private final List<String> unattributed = new ArrayList<>();
+
+	private final List<String> unrecognised = new ArrayList<>();
+
+	private final List<String> unknownKinds = new ArrayList<>();
 
 	private Set<SchemaObject> initial = Set.of();
 
@@ -186,8 +189,9 @@ final class MemgraphSchemaScript {
 					throw ex;
 				}
 				throw new MemgraphScriptException(MemgraphStatements.revertReport(this.subject,
-						MemgraphStatements.causeLine(this.subject, number, ex), new MemgraphStatements.Revert(List.of(),
-								List.of(), List.of(), List.of(), committed, List.of(), List.of(), List.of())),
+						MemgraphStatements.causeLine(this.subject, number, ex), number,
+						new MemgraphStatements.Revert(List.of(), List.of(), List.of(), List.of(), committed, List.of(),
+								List.of(), List.of())),
 						ex);
 			}
 			committed.add("statement " + number);
@@ -206,7 +210,7 @@ final class MemgraphSchemaScript {
 	@SuppressWarnings("deprecation")
 	private void runSchemaStatement(int number, String statement) {
 		Set<SchemaObject> snapshot = this.last;
-		if (snapshot == null || this.readSinceSnapshot || MemgraphStatements.isDrop(statement)) {
+		if (snapshot == null || this.readSinceSnapshot || MemgraphDdl.isDrop(statement)) {
 			snapshot = takeSnapshot();
 		}
 		this.before = snapshot;
@@ -232,7 +236,7 @@ final class MemgraphSchemaScript {
 			}
 		}
 		Set<SchemaObject> after = takeSnapshot();
-		afterSchemaStatement(after, true);
+		afterSchemaStatement(after);
 		checkNameInUse(number, statement, after);
 		warnings.forEach(w -> LOGGER.log(Level.WARNING, w));
 	}
@@ -240,13 +244,14 @@ final class MemgraphSchemaScript {
 	// Memgraph answers CREATE TEXT INDEX with a name another index holds with
 	// IndexAlreadyExists and creates nothing: no object the statement names exists.
 	private void checkNameInUse(int number, String statement, Set<SchemaObject> after) {
-		Optional<MemgraphStatements.Target> target = MemgraphStatements.target(statement);
-		if (!this.noEffect || target.isEmpty() || target.get().name() == null
-				|| !target.get().keywords().contains("TEXT") || MemgraphStatements.isDrop(statement)
-				|| after.stream().anyMatch(o -> o.matches(target.get()))) {
+		Optional<MemgraphDdl> ddl = MemgraphDdl.parse(statement);
+		if (!this.noEffect || ddl.isEmpty() || ddl.get().drop() || ddl.get().name() == null
+				|| !ddl.get().kinds().contains(SchemaObject.Kind.TEXT)
+						&& !ddl.get().kinds().contains(SchemaObject.Kind.EDGE_TEXT)
+				|| after.stream().anyMatch(ddl.get()::matches)) {
 			return;
 		}
-		String name = target.get().name();
+		String name = ddl.get().name();
 		String holder = after.stream()
 			.filter(o -> name.equals(o.name()))
 			.map(SchemaObject::describe)
@@ -255,51 +260,55 @@ final class MemgraphSchemaScript {
 		throw new MemgraphScriptException(MemgraphStatements.nameInUse(this.subject, number, name, holder));
 	}
 
-	// Snapshot S(i) after statement i. Of what appeared, it created the object it names,
+	// Snapshot S(i) after statement i. Of what appeared, it created the objects it names,
 	// unless it reported AlreadyExists (D2) or is a DROP; of what vanished, a DROP
 	// dropped
-	// the object it names. Everything else is another session's.
-	private void afterSchemaStatement(Set<SchemaObject> after, boolean succeeded) {
+	// the objects it names. Everything else is another session's.
+	private void afterSchemaStatement(Set<SchemaObject> after) {
 		List<SchemaObject> appeared = MemgraphSchema.minus(after, this.before);
 		List<SchemaObject> vanished = MemgraphSchema.minus(this.before, after);
-		boolean drop = MemgraphStatements.isDrop(this.schemaStatement);
+		Optional<MemgraphDdl> ddl = MemgraphDdl.parse(this.schemaStatement);
 		appeared.forEach(this.ownDrops::remove);
-		if (!this.noEffect && !drop) {
-			List<SchemaObject> own = named(appeared, succeeded);
+		this.inSchemaStatement = false;
+		if (ddl.isEmpty()) {
+			this.unrecognised.add(unrecognised(appeared, vanished, after));
+			return;
+		}
+		if (!this.noEffect && !ddl.get().drop()) {
+			List<SchemaObject> own = appeared.stream().filter(ddl.get()::matches).toList();
 			this.created.addAll(own);
-			if (own.isEmpty() && succeeded && !appeared.isEmpty()) {
-				appeared.stream().map(SchemaObject::describe).forEach(this.unattributed::add);
-			}
+			// A kind the tool does not know matches no statement.
+			appeared.stream()
+				.filter(o -> !own.contains(o))
+				.forEach(o -> ((o.kind() == SchemaObject.Kind.UNKNOWN) ? this.unknownKinds : this.unattributed)
+					.add(o.describe()));
 		}
 		// A DROP that found nothing dropped nothing; a failed DROP can have committed
-		// before its error, so it owns the object it names (also one another session
-		// dropped in that window: the commit-then-error case is the likelier one).
-		List<SchemaObject> dropped = (drop && !this.noEffect) ? droppedBy(vanished, succeeded) : List.of();
+		// before its error, so it owns the objects it names.
+		List<SchemaObject> dropped = (ddl.get().drop() && !this.noEffect)
+				? vanished.stream().filter(ddl.get()::matches).toList() : List.of();
 		this.ownDrops.addAll(dropped);
 		vanished.stream().filter(o -> !dropped.contains(o)).forEach(this.foreignDrops::add);
-		this.inSchemaStatement = false;
 	}
 
-	// DROP ALL INDEXES or DROP ALL CONSTRAINTS names every object of its family.
-	private List<SchemaObject> droppedBy(List<SchemaObject> vanished, boolean succeeded) {
-		return MemgraphStatements.dropAll(this.schemaStatement)
-			.map(family -> vanished.stream()
-				.filter(o -> o.isConstraint() == (family == MemgraphStatements.DropAll.CONSTRAINTS))
-				.toList())
-			.orElseGet(() -> named(vanished, succeeded));
-	}
-
-	// The objects the current statement names. When it names none of them, a statement
-	// that
-	// succeeded and changed exactly one object changed that one.
-	private List<SchemaObject> named(List<SchemaObject> changed, boolean succeeded) {
-		Optional<MemgraphStatements.Target> target = MemgraphStatements.target(this.schemaStatement);
-		List<SchemaObject> named = target.map(t -> changed.stream().filter(o -> o.matches(t)).toList())
-			.orElse(List.of());
-		if (!named.isEmpty()) {
-			return named;
+	// A statement no form matches owns nothing: the report lists what changed while it
+	// ran and the statements that undo each change.
+	private String unrecognised(List<SchemaObject> appeared, List<SchemaObject> vanished, Set<SchemaObject> after) {
+		List<String> changes = new ArrayList<>();
+		appeared.forEach(o -> changes.add("created " + o.describe() + undo(o.renderDrop(after))));
+		vanished.forEach(o -> changes.add("dropped " + o.describe() + undo(o.renderCreate())));
+		String head = String.format(
+				"Statement %d is no index or constraint statement the tool knows, so the tool" + " did not revert it.",
+				this.current);
+		if (changes.isEmpty()) {
+			return head + " No schema change was seen while it ran.";
 		}
-		return (succeeded && changed.size() == 1) ? changed : List.of();
+		return head + " Changes seen while it ran (its own or another session's), to revert by hand: "
+				+ String.join("; ", changes) + ".";
+	}
+
+	private static String undo(Optional<String> statement) {
+		return statement.map(s -> " (undo: " + s + ")").orElse(" (no statement undoes it)");
 	}
 
 	// Outside a schema statement, an object missing from a new snapshot was dropped by
@@ -328,7 +337,7 @@ final class MemgraphSchemaScript {
 			// The failed statement can have committed before its error arrived.
 			end = takeSnapshot();
 			if (this.inSchemaStatement) {
-				afterSchemaStatement(end, false);
+				afterSchemaStatement(end);
 			}
 		}
 		catch (RuntimeException ex) {
@@ -342,7 +351,7 @@ final class MemgraphSchemaScript {
 		// Objects that existed before the script are never dropped (D5: drop only).
 		Map<SchemaObject, String> sent = new LinkedHashMap<>();
 		List<MemgraphStatements.FailedStatement> failed = new ArrayList<>();
-		List<String> leftovers = new ArrayList<>();
+		List<String> leftovers = new ArrayList<>(this.unknownKinds);
 		List<SchemaObject> toDrop = new ArrayList<>(this.created);
 		Collections.reverse(toDrop);
 		for (SchemaObject object : toDrop) {
@@ -390,10 +399,10 @@ final class MemgraphSchemaScript {
 			.distinct()
 			.map(SchemaObject::describe)
 			.toList();
+		notes.addAll(this.unrecognised);
 		if (!this.unattributed.isEmpty()) {
-			notes.add("Created during the " + this.subject.kind()
-					+ " and not dropped (the statement's or another session's): " + String.join(", ", this.unattributed)
-					+ ".");
+			notes.add("Created by another session during the " + this.subject.kind() + ", not dropped: "
+					+ String.join(", ", this.unattributed) + ".");
 		}
 		MemgraphStatements.Revert revert = new MemgraphStatements.Revert(
 				sent.keySet().stream().map(SchemaObject::describe).toList(),
@@ -403,7 +412,7 @@ final class MemgraphSchemaScript {
 			return cause;
 		}
 		return new MemgraphScriptException(MemgraphStatements.revertReport(this.subject,
-				MemgraphStatements.causeLine(this.subject, this.current, cause), revert), cause);
+				MemgraphStatements.causeLine(this.subject, this.current, cause), this.current, revert), cause);
 	}
 
 	// Memgraph answers a DROP of a missing object and some failed CREATEs with a

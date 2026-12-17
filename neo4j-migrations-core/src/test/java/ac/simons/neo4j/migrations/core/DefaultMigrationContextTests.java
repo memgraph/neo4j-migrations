@@ -68,6 +68,8 @@ class DefaultMigrationContextTests {
 				resultSummary);
 
 		Session session = mock(Session.class);
+		given(session.run("SHOW VERSION"))
+			.willThrow(new ClientException("Neo.ClientError.Statement.SyntaxError", "Invalid input 'VERSION'"));
 		given(session.run("EXPLAIN CALL dbms.procedures() YIELD name RETURN count(*)"))
 			.willThrow(new ClientException(Neo4jCodes.PROCEDURE_NOT_FOUND, "n/a"));
 		var record = mock(Record.class);
@@ -142,11 +144,13 @@ class DefaultMigrationContextTests {
 		assertThat(newConfig).isEqualTo(sessionConfig);
 	}
 
+	// SHOW VERSION decides, whatever the Bolt agent says.
 	@Test
 	void readTransactionsRunAsWriteTransactionsOnceMemgraphIsDetected() {
 
 		Session session = mock(Session.class, Answers.RETURNS_DEEP_STUBS);
-		given(session.run(anyString()).consume().server().agent()).willReturn("Memgraph/3.17.0");
+		given(session.run(anyString()).consume().server().agent()).willReturn("Neo4j/5.11.0");
+		given(session.run("SHOW VERSION").single().get(0).asString()).willReturn("3.17.0");
 		Driver driver = mock(Driver.class);
 		given(driver.session(any(SessionConfig.class))).willReturn(session);
 		TransactionCallback<Integer> callback = tx -> 1;
@@ -158,7 +162,7 @@ class DefaultMigrationContextTests {
 		verify(session).executeRead(callback);
 		verify(session, never()).executeWrite(callback);
 
-		assertThat(ctx.getConnectionDetails().getServerVersion()).startsWith("Memgraph/");
+		assertThat(ctx.getConnectionDetails().getServerVersion()).isEqualTo("Memgraph/3.17.0");
 		try (Session after = ctx.getSchemaSession()) {
 			after.executeRead(callback);
 		}
@@ -171,7 +175,7 @@ class DefaultMigrationContextTests {
 	void memgraphDetectionReadsTheTargetDatabaseOnMain() {
 
 		Session session = mock(Session.class, Answers.RETURNS_DEEP_STUBS);
-		given(session.run(anyString()).consume().server().agent()).willReturn("Memgraph/3.17.0");
+		given(session.run("SHOW VERSION").single().get(0).asString()).willReturn("3.17.0");
 		given(session.executeWrite(any(TransactionCallback.class))).willReturn("memgraph");
 		Driver driver = mock(Driver.class);
 		given(driver.session(any(SessionConfig.class))).willReturn(session);

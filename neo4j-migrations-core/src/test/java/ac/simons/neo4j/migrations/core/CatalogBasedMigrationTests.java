@@ -63,6 +63,7 @@ import org.junit.jupiter.params.provider.EnumSource;
 import org.junit.jupiter.params.provider.MethodSource;
 import org.junit.jupiter.params.provider.ValueSource;
 import org.mockito.ArgumentCaptor;
+import org.mockito.ArgumentMatchers;
 import org.mockito.Mockito;
 import org.neo4j.driver.Record;
 import org.neo4j.driver.Result;
@@ -799,24 +800,36 @@ class CatalogBasedMigrationTests {
 			verifyNoMoreInteractions(this.session, this.defaultResult, opResult);
 		}
 
-		@Test
-		void memgraphDropsByDefinitionInMemgraphSyntax() {
+		// A DROP without an order also drops the descending twin: name the ascending
+		// order
+		// when the twin exists.
+		@ParameterizedTest
+		@CsvSource(delimiter = '|', textBlock = """
+				-                                        | DROP INDEX ON :Book(property1, property2)
+				label+property (DESC) | DROP INDEX ON :Book(property1, property2) WITH CONFIG {"order": "ASC"}
+				label+property        | DROP INDEX ON :Book(property1, property2)
+				""")
+		void memgraphDropsByDefinitionInMemgraphSyntax(String twin, String expected) {
 			Operation operation = Operation.drop(Name.of("index_name"), false).with(MigrationVersion.withValue("1"));
+			Result show = mock(Result.class);
+			List<SchemaObject> objects = "-".equals(twin) ? List.of() : List.of(SchemaObject
+				.ofIndexRow(MemgraphSchemaTests.indexRow(twin, "Book", List.of("property1", "property2"))));
+			given(show.list(ArgumentMatchers.<Function<Record, SchemaObject>>any())).willReturn(objects);
+			given(this.session.run("SHOW INDEX INFO")).willReturn(show);
 			Result opResult = mock(Result.class);
 			ResultSummary resultSummary = mock(ResultSummary.class);
 			SummaryCounters summaryCounters = mock(SummaryCounters.class);
 			given(summaryCounters.indexesRemoved()).willReturn(1);
 			given(resultSummary.counters()).willReturn(summaryCounters);
 			given(opResult.consume()).willReturn(resultSummary);
-			given(this.session.run("DROP INDEX ON :Book(property1, property2)")).willReturn(opResult);
+			given(this.session.run(expected)).willReturn(opResult);
 
 			OperationContext context = new OperationContext(Neo4jVersion.V5, Neo4jEdition.ENTERPRISE, this.catalog,
 					MigrationsConfig.defaultConfig(), () -> this.session, true);
 			Counters counters = operation.execute(context);
 
 			assertThat(counters.indexesRemoved()).isEqualTo(1);
-			verify(this.session).run(this.argumentCaptor.capture());
-			assertThat(this.argumentCaptor.getValue()).isEqualTo("DROP INDEX ON :Book(property1, property2)");
+			verify(this.session).run(expected);
 		}
 
 		@SuppressWarnings("unused")

@@ -16,13 +16,9 @@
 package ac.simons.neo4j.migrations.core;
 
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
-import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 import org.jspecify.annotations.Nullable;
 import org.neo4j.driver.exceptions.Neo4jException;
@@ -35,19 +31,6 @@ import org.neo4j.driver.exceptions.Neo4jException;
  * @author Memgraph Team
  */
 final class MemgraphStatements {
-
-	/**
-	 * Words between {@code CREATE} or {@code DROP} and {@code INDEX} or
-	 * {@code CONSTRAINT}. A closed set: a trigger or user named {@code index} is no
-	 * index.
-	 */
-	private static final Set<String> KIND_WORDS = Set.of("EDGE", "GLOBAL", "POINT", "TEXT", "VECTOR", "RANGE", "BTREE",
-			"LOOKUP", "FULLTEXT");
-
-	/**
-	 * Tokens enough for any statement head this class reads.
-	 */
-	private static final int HEAD_TOKENS = 16;
 
 	private static final String MEMGRAPH_CODE_PREFIX = "Memgraph.";
 
@@ -65,294 +48,17 @@ final class MemgraphStatements {
 	}
 
 	/**
-	 * Index and constraint statements: {@code CREATE} or {@code DROP}, kind words, then
-	 * {@code INDEX} or {@code CONSTRAINT}; or {@code DROP ALL INDEXES|CONSTRAINTS}.
-	 * Memgraph runs them only in auto-commit transactions; other such statements are
-	 * caught by {@link HBD#isMemgraphAutoCommitOnly}.
+	 * Index and constraint statements: a form {@link MemgraphDdl} knows. Memgraph runs
+	 * them only in auto-commit transactions; it refuses the others in a transaction.
 	 * @param statement the statement
 	 * @return true for an index or constraint statement
 	 */
 	static boolean isSchema(String statement) {
-		List<Token> t = head(statement);
-		if (!isWord(t, 0, "CREATE") && !isWord(t, 0, "DROP")) {
-			return false;
-		}
-		int i = 1;
-		while (isWord(t, i) && KIND_WORDS.contains(t.get(i).text().toUpperCase(Locale.ROOT))) {
-			++i;
-		}
-		// CREATE index = (a)-[:R]->(b) names a path.
-		boolean assigned = i + 1 < t.size() && "=".equals(t.get(i + 1).text());
-		return (isWord(t, i, "INDEX") || isWord(t, i, "CONSTRAINT")) && !assigned || dropAll(statement).isPresent();
-	}
-
-	/**
-	 * Whether a statement is a DROP, after comments.
-	 * @param statement the statement
-	 * @return true for a DROP statement
-	 */
-	static boolean isDrop(String statement) {
-		return isWord(head(statement), 0, "DROP");
-	}
-
-	// Possessive quantifiers: a long literal does not grow the stack. Identifiers and
-	// whitespace as Memgraph's lexer reads them (CypherLexer.g4).
-	private static final Pattern TOKEN = Pattern
-		.compile("`((?:[^`]++|``)*+)`|\"(?:[^\"\\\\]++|\\\\.)*+\"|'(?:[^'\\\\]++|\\\\.)*+'|(?s://[^\\n]*+|/\\*.*?\\*/)"
-				+ "|([\\p{L}\\p{Nl}\\p{Pc}][\\p{L}\\p{Nl}\\p{Mn}\\p{Mc}\\p{Nd}\\p{Pc}\\p{Sc}\\u00B7]*+)"
-				+ "|([^\\u0009-\\u000D\\u001C-\\u0020\\u00A0\\u1680\\u180E\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000])");
-
-	// Index kinds come before INDEX or CONSTRAINT, constraint kinds after ASSERT or
-	// REQUIRE:
-	// a property named text or unique is no keyword.
-	private static final Set<String> HEAD_KEYWORDS = Set.of("INDEX", "CONSTRAINT", "EDGE", "GLOBAL", "POINT", "TEXT",
-			"VECTOR");
-
-	private static final Set<String> ASSERT_KEYWORDS = Set.of("UNIQUE", "EXISTS", "NULL", "TYPED");
-
-	/**
-	 * Reads what an index or constraint statement names, without parsing it: the first
-	 * {@code :label}, the properties after a variable ({@code n.p}) or in the list after
-	 * the label, and the name between {@code INDEX} and {@code ON}.
-	 * @param statement a schema statement
-	 * @return the target, or empty when the statement has no index or constraint keyword
-	 */
-	static Optional<Target> target(String statement) {
-		return target(tokens(statement));
-	}
-
-	/**
-	 * The tokens of a statement outside map literals, without comments: identifiers
-	 * (backticks removed), string literals dropped, punctuation one character each.
-	 * @param statement a statement
-	 * @return the tokens
-	 */
-	private static List<Token> tokens(String statement) {
-		List<Token> tokens = new ArrayList<>();
-		int depth = 0;
-		Matcher m = TOKEN.matcher(statement);
-		while (m.find()) {
-			String punct = m.group(3);
-			if ("{".equals(punct)) {
-				++depth;
-			}
-			else if ("}".equals(punct)) {
-				--depth;
-			}
-			else if (depth == 0 && m.group(1) != null) {
-				tokens.add(new Token(m.group(1).replace("``", "`"), true, true));
-			}
-			else if (depth == 0 && m.group(2) != null) {
-				tokens.add(new Token(m.group(2), true, false));
-			}
-			else if (depth == 0 && punct != null) {
-				tokens.add(new Token(punct, false, false));
-			}
-		}
-		return tokens;
-	}
-
-	// The first tokens of a statement, outside comments, map literals included.
-	private static List<Token> head(String statement) {
-		List<Token> tokens = new ArrayList<>();
-		Matcher m = TOKEN.matcher(statement);
-		while (tokens.size() < HEAD_TOKENS && m.find()) {
-			if (m.group(1) != null) {
-				tokens.add(new Token(m.group(1).replace("``", "`"), true, true));
-			}
-			else if (m.group(2) != null) {
-				tokens.add(new Token(m.group(2), true, false));
-			}
-			else if (m.group(3) != null) {
-				tokens.add(new Token(m.group(3), false, false));
-			}
-		}
-		return tokens;
-	}
-
-	private static Optional<Target> target(List<Token> tokens) {
-		Set<String> keywords = new HashSet<>();
-		String label = null;
-		String variable = null;
-		String name = null;
-		int labelAt = -1;
-		boolean inHead = true;
-		boolean inAssert = false;
-		for (int i = 0; i < tokens.size(); ++i) {
-			Token t = tokens.get(i);
-			String word = (t.identifier() && !t.quoted()) ? t.text().toUpperCase(Locale.ROOT) : "";
-			boolean afterColon = i > 0 && ":".equals(tokens.get(i - 1).text());
-			boolean afterDot = i > 0 && ".".equals(tokens.get(i - 1).text());
-			boolean beforeColonOrDot = i + 1 < tokens.size()
-					&& (":".equals(tokens.get(i + 1).text()) || ".".equals(tokens.get(i + 1).text()));
-			// Labels, variables and properties are names, not keywords.
-			if (inHead && HEAD_KEYWORDS.contains(word)) {
-				keywords.add(word);
-				inHead = !"INDEX".equals(word) && !"CONSTRAINT".equals(word);
-			}
-			else if (inAssert && !afterColon && !afterDot && !beforeColonOrDot && ASSERT_KEYWORDS.contains(word)) {
-				keywords.add(word);
-			}
-			else if (inAssert && ":".equals(t.text()) && i + 1 < tokens.size()
-					&& ":".equals(tokens.get(i + 1).text())) {
-				// n.p IS :: INTEGER
-				keywords.add("TYPED");
-			}
-			inAssert |= "ASSERT".equals(word) || "REQUIRE".equals(word);
-			if (":".equals(t.text()) && labelAt < 0) {
-				labelAt = i;
-				if (i + 1 < tokens.size() && tokens.get(i + 1).identifier()) {
-					label = tokens.get(i + 1).text();
-				}
-				if (i > 0 && tokens.get(i - 1).identifier() && i > 1
-						&& ("(".equals(tokens.get(i - 2).text()) || "[".equals(tokens.get(i - 2).text()))) {
-					variable = tokens.get(i - 1).text();
-				}
-				// FOR ()-[r:R]-(): a relationship pattern names an edge type.
-				if (i > 0 && "[".equals(tokens.get(i - 1).text())
-						|| i > 1 && "[".equals(tokens.get(i - 2).text()) && tokens.get(i - 1).identifier()) {
-					keywords.add("EDGE");
-				}
-			}
-			if (t.identifier() && "INDEX".equalsIgnoreCase(t.text()) && !t.quoted() && i + 1 < tokens.size()) {
-				// The name stands before ON, or ends a DROP: INDEX on ON :L, DROP TEXT
-				// INDEX for;
-				Token next = tokens.get(i + 1);
-				Token after = (i + 2 < tokens.size()) ? tokens.get(i + 2) : null;
-				boolean nameSlot = after == null || ";".equals(after.text())
-						|| after.identifier() && !after.quoted() && "ON".equalsIgnoreCase(after.text());
-				if (next.identifier() && nameSlot) {
-					name = next.text();
-				}
-			}
-		}
-		if (!keywords.contains("INDEX") && !keywords.contains("CONSTRAINT")) {
-			return Optional.empty();
-		}
-		List<String> properties = new ArrayList<>();
-		if (variable != null) {
-			for (int i = 0; i + 2 < tokens.size(); ++i) {
-				if (tokens.get(i).identifier() && tokens.get(i).text().equals(variable)
-						&& ".".equals(tokens.get(i + 1).text()) && (i == 0 || !".".equals(tokens.get(i - 1).text()))) {
-					String path = readPath(tokens, i + 2);
-					if (!properties.contains(path)) {
-						properties.add(path);
-					}
-				}
-			}
-		}
-		else if (labelAt >= 0) {
-			int open = labelAt + ((label != null) ? 2 : 1);
-			if (open < tokens.size() && "(".equals(tokens.get(open).text())) {
-				for (int i = open + 1; i < tokens.size() && !")".equals(tokens.get(i).text()); ++i) {
-					if (tokens.get(i).identifier() && (i == open + 1 || ",".equals(tokens.get(i - 1).text()))) {
-						properties.add(readPath(tokens, i));
-					}
-				}
-			}
-		}
-		return Optional.of(new Target(Set.copyOf(keywords), label, List.copyOf(properties), name));
-	}
-
-	// a.b.c from the identifier at start.
-	private static String readPath(List<Token> tokens, int start) {
-		StringBuilder path = new StringBuilder(tokens.get(start).text());
-		int i = start + 1;
-		while (i + 1 < tokens.size() && ".".equals(tokens.get(i).text()) && tokens.get(i + 1).identifier()) {
-			path.append('.').append(tokens.get(i + 1).text());
-			i += 2;
-		}
-		return path.toString();
+		return MemgraphDdl.parse(statement).isPresent();
 	}
 
 	static boolean isBatched(String statement) {
 		return DefaultCypherResource.getTransactionMode(statement) == DefaultCypherResource.TransactionMode.IMPLICIT;
-	}
-
-	static boolean isNeo4jFormCreate(String statement) {
-		return neo4jFormHeader(statement).isPresent();
-	}
-
-	static boolean hasIfNotExists(String statement) {
-		return neo4jFormHeader(statement).orElse(false);
-	}
-
-	/**
-	 * Reads a Neo4j 5 CREATE header: {@code CREATE}, kind words, {@code INDEX} or
-	 * {@code CONSTRAINT}, an optional name, an optional {@code IF NOT EXISTS}, then
-	 * {@code FOR (}. Memgraph forms continue with {@code ON} instead.
-	 * @param statement a statement
-	 * @return whether the header has {@code IF NOT EXISTS}, or empty when the statement
-	 * is no Neo4j-form CREATE
-	 */
-	private static Optional<Boolean> neo4jFormHeader(String statement) {
-		List<Token> t = head(statement);
-		if (!isWord(t, 0, "CREATE")) {
-			return Optional.empty();
-		}
-		int i = 1;
-		while (i < t.size() && isWord(t, i) && !isWord(t, i, "INDEX") && !isWord(t, i, "CONSTRAINT")) {
-			++i;
-		}
-		if (!isWord(t, i, "INDEX") && !isWord(t, i, "CONSTRAINT")) {
-			return Optional.empty();
-		}
-		++i;
-		boolean ifNotExists = isWord(t, i, "IF") && isWord(t, i + 1, "NOT") && isWord(t, i + 2, "EXISTS");
-		if (!ifNotExists && i < t.size() && t.get(i).identifier() && !isForPattern(t, i)) {
-			++i;
-			ifNotExists = isWord(t, i, "IF") && isWord(t, i + 1, "NOT") && isWord(t, i + 2, "EXISTS");
-		}
-		if (ifNotExists) {
-			i += 3;
-		}
-		return isForPattern(t, i) ? Optional.of(ifNotExists) : Optional.empty();
-	}
-
-	private static boolean isWord(List<Token> tokens, int i) {
-		return i < tokens.size() && tokens.get(i).identifier() && !tokens.get(i).quoted();
-	}
-
-	private static boolean isWord(List<Token> tokens, int i, String word) {
-		return isWord(tokens, i) && word.equalsIgnoreCase(tokens.get(i).text());
-	}
-
-	private static boolean isForPattern(List<Token> tokens, int i) {
-		return isWord(tokens, i, "FOR") && i + 1 < tokens.size() && "(".equals(tokens.get(i + 1).text());
-	}
-
-	/**
-	 * The family of objects a {@code DROP ALL INDEXES} or {@code DROP ALL CONSTRAINTS}
-	 * statement drops.
-	 * @param statement a statement
-	 * @return the family, or empty for any other statement
-	 */
-	static Optional<DropAll> dropAll(String statement) {
-		List<Token> t = head(statement);
-		if (t.size() != 3 && !(t.size() == 4 && ";".equals(t.get(3).text())) || !isWord(t, 0, "DROP")
-				|| !isWord(t, 1, "ALL")) {
-			return Optional.empty();
-		}
-		if (isWord(t, 2, "INDEXES")) {
-			return Optional.of(DropAll.INDEXES);
-		}
-		return isWord(t, 2, "CONSTRAINTS") ? Optional.of(DropAll.CONSTRAINTS) : Optional.empty();
-	}
-
-	/**
-	 * What a {@code DROP ALL} statement drops.
-	 */
-	enum DropAll {
-
-		/**
-		 * {@code DROP ALL INDEXES}.
-		 */
-		INDEXES,
-		/**
-		 * {@code DROP ALL CONSTRAINTS}.
-		 */
-		CONSTRAINTS
-
 	}
 
 	/**
@@ -366,10 +72,11 @@ final class MemgraphStatements {
 
 	static Duplicate checkNotification(String statement, @Nullable String code, @Nullable String title) {
 		if (code != null && ALREADY_EXISTS_CODES.contains(code)) {
-			if (hasIfNotExists(statement)) {
+			Optional<MemgraphDdl> ddl = MemgraphDdl.parse(statement);
+			if (ddl.map(MemgraphDdl::ifNotExists).orElse(false)) {
 				return Duplicate.NO_OP;
 			}
-			return isNeo4jFormCreate(statement) ? Duplicate.FAIL : Duplicate.WARN;
+			return ddl.map(MemgraphDdl::neo4jForm).orElse(false) ? Duplicate.FAIL : Duplicate.WARN;
 		}
 		if (title != null && title.startsWith(CREATE_ERROR_TITLE_PREFIX)) {
 			return Duplicate.ERROR;
@@ -474,13 +181,18 @@ final class MemgraphStatements {
 	 * callback has no history entry.
 	 * @param subject the migration or callback
 	 * @param causeLine see {@link #causeLine}
+	 * @param failed the number of the failed statement
 	 * @param revert what the revert did and saw
 	 * @return the message
 	 */
-	static String revertReport(Subject subject, String causeLine, Revert revert) {
+	static String revertReport(Subject subject, String causeLine, int failed, Revert revert) {
 		String kind = subject.kind();
 		List<String> lines = new ArrayList<>();
 		lines.add(causeLine);
+		if (failed > 1) {
+			lines.add((failed == 2) ? "Statement 1 ran before statement 2 failed."
+					: String.format("Statements 1 to %d ran before statement %d failed.", failed - 1, failed));
+		}
 		// Committed Memgraph-only statements have nothing a revert could drop.
 		if (!revert.dropped().isEmpty()) {
 			lines.add("Revert: dropped " + String.join(", ", revert.dropped()) + ".");
@@ -586,20 +298,6 @@ final class MemgraphStatements {
 			return this.callback ? "callback" : "migration";
 		}
 
-	}
-
-	/**
-	 * What a CREATE or DROP statement names.
-	 *
-	 * @param keywords the kind keywords in the statement, upper case
-	 * @param label the label or edge type, or null
-	 * @param properties the properties; nested paths joined with dots
-	 * @param name the name of a text or vector index, or null
-	 */
-	record Target(Set<String> keywords, @Nullable String label, List<String> properties, @Nullable String name) {
-	}
-
-	private record Token(String text, boolean identifier, boolean quoted) {
 	}
 
 	/**

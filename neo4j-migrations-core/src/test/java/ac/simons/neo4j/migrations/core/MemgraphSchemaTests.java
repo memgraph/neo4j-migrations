@@ -200,7 +200,7 @@ class MemgraphSchemaTests {
 		assertThat(o.describe()).isEqualTo("label+property_hnsw index :A(p)");
 	}
 
-	// The object a statement names: kind keywords, label, properties and name must match.
+	// The object a statement names: kind, label, properties and name must match.
 	@ParameterizedTest
 	@CsvSource(delimiter = '|',
 			textBlock = """
@@ -245,8 +245,8 @@ class MemgraphSchemaTests {
 				property.startsWith("[") ? List.of(property.substring(1, property.length() - 1).split(",")) : property;
 		};
 		SchemaObject o = SchemaObject.ofIndexRow(indexRow(type, "-".equals(label) ? null : label, properties));
-		assertThat(MemgraphStatements.target(statement.replace("\\n", "\n")))
-			.hasValueSatisfying(t -> assertThat(o.matches(t)).isEqualTo(matches));
+		assertThat(MemgraphDdl.parse(statement.replace("\\n", "\n")))
+			.hasValueSatisfying(t -> assertThat(t.matches(o)).isEqualTo(matches));
 	}
 
 	@ParameterizedTest
@@ -271,8 +271,7 @@ class MemgraphSchemaTests {
 				: property;
 		SchemaObject o = SchemaObject
 			.ofConstraintRow(constraintRow(type, label, properties, "data_type".equals(type) ? "INTEGER" : ""));
-		assertThat(MemgraphStatements.target(statement))
-			.hasValueSatisfying(t -> assertThat(o.matches(t)).isEqualTo(matches));
+		assertThat(MemgraphDdl.parse(statement)).hasValueSatisfying(t -> assertThat(t.matches(o)).isEqualTo(matches));
 	}
 
 	@Test
@@ -280,11 +279,13 @@ class MemgraphSchemaTests {
 		Map<String, Map<String, Object>> names = Map
 			.of(SchemaObject.vectorKey("label+property_vector", "E", List.of("emb")), vectorInfo("vec", 2));
 		SchemaObject o = SchemaObject.ofIndexRow(indexRow("label+property_vector", ":E", "emb"), names);
-		assertThat(o.matches(MemgraphStatements
-			.target("CREATE VECTOR INDEX vec ON :E(emb) WITH CONFIG {\"dimension\": 2, \"capacity\": 10}")
-			.orElseThrow())).isTrue();
-		assertThat(o.matches(MemgraphStatements.target("DROP VECTOR INDEX vec").orElseThrow())).isTrue();
-		assertThat(o.matches(MemgraphStatements.target("DROP VECTOR INDEX other").orElseThrow())).isFalse();
+		assertThat(
+				MemgraphDdl.parse("CREATE VECTOR INDEX vec ON :E(emb) WITH CONFIG {\"dimension\": 2, \"capacity\": 10}")
+					.orElseThrow()
+					.matches(o))
+			.isTrue();
+		assertThat(MemgraphDdl.parse("DROP VECTOR INDEX vec").orElseThrow().matches(o)).isTrue();
+		assertThat(MemgraphDdl.parse("DROP VECTOR INDEX other").orElseThrow().matches(o)).isFalse();
 	}
 
 	@Test

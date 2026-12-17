@@ -72,136 +72,6 @@ class MemgraphStatementsTests {
 		assertThat(MemgraphStatements.isBatched(statement)).isFalse();
 	}
 
-	@ParameterizedTest
-	@CsvSource(delimiter = '|', textBlock = """
-			CREATE INDEX FOR (n:L) ON (n.p)                                              | true  | false
-			CREATE INDEX idx FOR (n:L) ON (n.p)                                          | true  | false
-			CREATE INDEX IF NOT EXISTS FOR (n:L) ON (n.p)                                | true  | true
-			CREATE INDEX idx IF NOT EXISTS FOR (n:L) ON (n.p, n.q)                       | true  | true
-			create range index `my idx` if not exists for (n:L) on (n.p)                 | true  | true
-			CREATE CONSTRAINT FOR (n:L) REQUIRE n.u IS UNIQUE                            | true  | false
-			CREATE CONSTRAINT c FOR (n:L) REQUIRE n.u IS UNIQUE                          | true  | false
-			CREATE CONSTRAINT c IF NOT EXISTS FOR (n:L) REQUIRE (n.a, n.b) IS UNIQUE     | true  | true
-			CREATE CONSTRAINT FOR (n:L) REQUIRE n.e IS NOT NULL                          | true  | false
-			CREATE CONSTRAINT IF NOT EXISTS FOR (n:L) REQUIRE n.e IS NOT NULL            | true  | true
-			CREATE CONSTRAINT k FOR (n:L) REQUIRE (n.a, n.b) IS NODE KEY                 | true  | false
-			CREATE CONSTRAINT IF NOT EXISTS FOR (n:L) REQUIRE n.a IS NODE KEY            | true  | true
-			CREATE INDEX ON :L(p)                                                        | false | false
-			CREATE CONSTRAINT ON (n:L) ASSERT n.u IS UNIQUE                              | false | false
-			CREATE CONSTRAINT ON (n:L) ASSERT EXISTS (n.e)                               | false | false
-			CREATE VECTOR INDEX v ON :L(p) WITH CONFIG {'dimension': 2, 'capacity': 10}  | false | false
-			CREATE TEXT INDEX t ON :L                                                    | false | false
-			DROP INDEX idx IF EXISTS                                                     | false | false
-			CREATE (:L {name: 'CREATE INDEX IF NOT EXISTS FOR'})                         | false | false
-			""")
-	void neo4jFormAndIfNotExists(String statement, boolean neo4jForm, boolean ifNotExists) {
-		assertThat(MemgraphStatements.isNeo4jFormCreate(statement)).isEqualTo(neo4jForm);
-		assertThat(MemgraphStatements.hasIfNotExists(statement)).isEqualTo(ifNotExists);
-	}
-
-	@ParameterizedTest
-	@CsvSource(delimiter = '|', textBlock = """
-			/* the index */ CREATE INDEX FOR (n:A) ON (n.p)                     | false
-			/* a\\nb */ CREATE INDEX IF NOT EXISTS FOR (n:A) ON (n.p)           | true
-			/* a */ // b\\n/* c */ CREATE CONSTRAINT FOR (n:A) REQUIRE n.u IS UNIQUE | false
-			""")
-	void neo4jFormAfterBlockComments(String statement, boolean ifNotExists) {
-		statement = statement.replace("\\n", "\n");
-		assertThat(MemgraphStatements.isNeo4jFormCreate(statement)).isTrue();
-		assertThat(MemgraphStatements.hasIfNotExists(statement)).isEqualTo(ifNotExists);
-	}
-
-	@ParameterizedTest
-	@CsvSource(delimiter = '|', textBlock = """
-			CREATE INDEX idx2 // c\\nFOR (n:L) ON (n.p)              | true  | false
-			CREATE /* c */ INDEX FOR (n:L) ON (n.p)                  | true  | false
-			CREATE INDEX `a``b` FOR (n:L) ON (n.p)                   | true  | false
-			CREATE INDEX i /* c */ IF NOT EXISTS FOR (n:L) ON (n.p)  | true  | true
-			CREATE TEXT INDEX for ON :L(p)                           | false | false
-			""")
-	void neo4jFormWithCommentsOrQuotesInsideTheHeader(String statement, boolean neo4jForm, boolean ifNotExists) {
-		statement = statement.replace("\\n", "\n");
-		assertThat(MemgraphStatements.isNeo4jFormCreate(statement)).isEqualTo(neo4jForm);
-		assertThat(MemgraphStatements.hasIfNotExists(statement)).isEqualTo(ifNotExists);
-	}
-
-	@Test
-	void relationshipIndexInNeo4jFormNamesAnEdgeType() {
-		assertThat(MemgraphStatements.target("CREATE INDEX FOR ()-[r:R]-() ON (r.p)")).hasValueSatisfying(t -> {
-			assertThat(t.keywords()).contains("EDGE");
-			assertThat(t.label()).isEqualTo("R");
-			assertThat(t.properties()).containsExactly("p");
-		});
-	}
-
-	@ParameterizedTest
-	@ValueSource(strings = { "DROP ALL INDEXES", "drop all constraints", "/* c */ DROP ALL INDEXES" })
-	void dropAllIsASchemaDrop(String statement) {
-		assertThat(MemgraphStatements.isSchema(statement)).isTrue();
-		assertThat(MemgraphStatements.isDrop(statement)).isTrue();
-	}
-
-	// Names such as index, indexes or constraints are no schema keywords.
-	@ParameterizedTest
-	@ValueSource(strings = { "CREATE TRIGGER index ON () CREATE BEFORE COMMIT EXECUTE RETURN 1",
-			"CREATE TRIGGER Indexes ON () CREATE BEFORE COMMIT EXECUTE RETURN 1", "DROP TRIGGER constraints",
-			"CREATE USER constraints", "CREATE ENUM Index VALUES { A }", "DROP ALL", "DROP ALL INDEXES ON :L",
-			"CREATE index = (a)-[:R]->(b)", "CREATE constraint = (a)" })
-	void namesAreNoSchemaKeywords(String statement) {
-		assertThat(MemgraphStatements.isSchema(statement)).isFalse();
-	}
-
-	@ParameterizedTest
-	@ValueSource(strings = { "CREATE /* c */ INDEX ON :L(p)", "/* x */ DROP /* y */ ALL INDEXES",
-			"DROP ALL CONSTRAINTS;", "CREATE GLOBAL EDGE INDEX ON :(p)", "CREATE TEXT EDGE INDEX t ON :T",
-			"CREATE RANGE INDEX r FOR (n:L) ON (n.p)", "create edge index on :T(p)", "DROP\u2003ALL\u00a0INDEXES",
-			"CREATE\u3000INDEX ON :L(p)", "CREATE GLOBAL INDEX ON :(p)" })
-	void schemaAfterCommentsAndKindWords(String statement) {
-		assertThat(MemgraphStatements.isSchema(statement)).isTrue();
-	}
-
-	@Test
-	void unicodeSpacesSeparateTokens() {
-		assertThat(MemgraphStatements.dropAll("DROP\u2003ALL\u001cINDEXES"))
-			.hasValue(MemgraphStatements.DropAll.INDEXES);
-	}
-
-	@ParameterizedTest
-	@CsvSource(delimiter = '|', textBlock = """
-			CREATE TEXT INDEX `on` ON :L        | on
-			CREATE TEXT INDEX on ON :L          | on
-			CREATE TEXT INDEX for ON :L(p)      | for
-			CREATE TEXT INDEX índice ON :L(p)   | índice
-			DROP TEXT INDEX t;                  | t
-			DROP TEXT INDEX `for`               | for
-			""")
-	void indexNamesThatAreKeywordsOrNotAscii(String statement, String name) {
-		assertThat(MemgraphStatements.target(statement)).hasValueSatisfying(t -> assertThat(t.name()).isEqualTo(name));
-	}
-
-	@Test
-	void labelsAndPropertiesBeyondAscii() {
-		assertThat(MemgraphStatements.target("CREATE INDEX ON :Straße(größe, p$x)")).hasValueSatisfying(t -> {
-			assertThat(t.label()).isEqualTo("Straße");
-			assertThat(t.properties()).containsExactly("größe", "p$x");
-		});
-	}
-
-	@Test
-	void longStringLiteralsDoNotOverflowTheStack() {
-		String statement = "CREATE TEXT INDEX t ON :L(p) WITH CONFIG {'a': '" + "x".repeat(50000) + "'}";
-		String quoted = "CREATE (:L {p: \"" + "x".repeat(50000) + "\", `" + "y".repeat(50000) + "`: 1})";
-		assertThat(MemgraphStatements.target(statement)).isPresent();
-		assertThat(MemgraphStatements.isSchema(quoted)).isFalse();
-		assertThat(MemgraphStatements.target(quoted)).isEmpty();
-	}
-
-	@Test
-	void longCommentRunsDoNotOverflowTheStack() {
-		assertThat(MemgraphStatements.isSchema("/* c */\n".repeat(30000) + "RETURN 1")).isFalse();
-		assertThat(MemgraphStatements.isSchema("// c\n".repeat(30000) + "CREATE INDEX ON :A(x)")).isTrue();
-	}
-
 	@Test
 	void callbackTexts() {
 		MemgraphStatements.Subject callback = MemgraphStatements.Subject.callback("afterMigrate.cypher");
@@ -213,18 +83,12 @@ class MemgraphStatementsTests {
 				"Callback afterMigrate.cypher, statement 1: Index on label A on properties p already exists and the statement has no IF NOT EXISTS. A callback runs every time its phase runs: add IF NOT EXISTS to statement 1.");
 		assertThat(MemgraphStatements.memgraphOnly(callback, 2)).isEqualTo(
 				"Callback afterMigrate.cypher, statement 2: Memgraph runs this statement only on its own, not in a callback with schema statements. Move it to a callback of its own.");
-		assertThat(MemgraphStatements.revertReport(callback, "Callback afterMigrate.cypher, statement 2: boom",
+		assertThat(MemgraphStatements.revertReport(callback, "Callback afterMigrate.cypher, statement 2: boom", 2,
 				revert(List.of("index :A(p)"), List.of(), List.of(), List.of())))
 			.isEqualTo("""
 					Callback afterMigrate.cypher, statement 2: boom
+					Statement 1 ran before statement 2 failed.
 					Revert: dropped index :A(p).""");
-	}
-
-	@Test
-	void neo4jFormAfterLineComment() {
-		String statement = "// the index\nCREATE INDEX IF NOT EXISTS FOR (n:L) ON (n.p)";
-		assertThat(MemgraphStatements.isNeo4jFormCreate(statement)).isTrue();
-		assertThat(MemgraphStatements.hasIfNotExists(statement)).isTrue();
 	}
 
 	@ParameterizedTest
@@ -332,17 +196,18 @@ class MemgraphStatementsTests {
 
 	@Test
 	void revertReportFullRevert() {
-		assertThat(MemgraphStatements.revertReport(MIGRATION_001, "Migration 001, statement 2: boom",
+		assertThat(MemgraphStatements.revertReport(MIGRATION_001, "Migration 001, statement 2: boom", 2,
 				revert(List.of("index :A(p)"), List.of(), List.of(), List.of())))
 			.isEqualTo("""
 					Migration 001, statement 2: boom
+					Statement 1 ran before statement 2 failed.
 					Revert: dropped index :A(p).
 					No history entry was written for 001.""");
 	}
 
 	@Test
 	void revertReportAllSections() {
-		assertThat(MemgraphStatements.revertReport(MIGRATION_001, "Migration 001, statement 3: boom",
+		assertThat(MemgraphStatements.revertReport(MIGRATION_001, "Migration 001, statement 3: boom", 3,
 				revert(List.of("unique constraint :K(a)", "index :R(p)"),
 						List.of(new MemgraphStatements.FailedStatement("DROP CONSTRAINT ON (n:K) ASSERT EXISTS (n.b)",
 								"Cannot get read-only access to the storage. Try stopping other parallel queries.")),
@@ -350,6 +215,7 @@ class MemgraphStatementsTests {
 			.isEqualTo(
 					"""
 							Migration 001, statement 3: boom
+							Statements 1 to 2 ran before statement 3 failed.
 							Revert: dropped unique constraint :K(a), index :R(p).
 							Revert incomplete. Run these by hand before the next migrate:
 							  DROP CONSTRAINT ON (n:K) ASSERT EXISTS (n.b);  (DROP failed: Cannot get read-only access to the storage. Try stopping other parallel queries.)
@@ -360,10 +226,11 @@ class MemgraphStatementsTests {
 
 	@Test
 	void revertReportNothingDropped() {
-		assertThat(MemgraphStatements.revertReport(MIGRATION_001, "Migration 001, statement 2: boom",
+		assertThat(MemgraphStatements.revertReport(MIGRATION_001, "Migration 001, statement 2: boom", 2,
 				revert(List.of(), List.of(), List.of(), List.of("index :Other(z)"))))
 			.isEqualTo("""
 					Migration 001, statement 2: boom
+					Statement 1 ran before statement 2 failed.
 					Revert: nothing to drop.
 					Dropped by another session during the migration, not restored: index :Other(z).
 					No history entry was written for 001.""");
@@ -371,10 +238,12 @@ class MemgraphStatementsTests {
 
 	@Test
 	void revertReportFailedDropIsNotNothingToDrop() {
-		assertThat(MemgraphStatements.revertReport(MIGRATION_001, "Migration 001, statement 2: boom", revert(List.of(),
-				List.of(new MemgraphStatements.FailedStatement("DROP INDEX ON :D(p)", "nope")), List.of(), List.of())))
+		assertThat(MemgraphStatements.revertReport(MIGRATION_001, "Migration 001, statement 2: boom", 2,
+				revert(List.of(), List.of(new MemgraphStatements.FailedStatement("DROP INDEX ON :D(p)", "nope")),
+						List.of(), List.of())))
 			.isEqualTo("""
 					Migration 001, statement 2: boom
+					Statement 1 ran before statement 2 failed.
 					Revert incomplete. Run these by hand before the next migrate:
 					  DROP INDEX ON :D(p);  (DROP failed: nope)
 					No history entry was written for 001.""");
@@ -388,31 +257,19 @@ class MemgraphStatementsTests {
 
 	@Test
 	void revertReportRecreatedAndFailedCreate() {
-		assertThat(MemgraphStatements.revertReport(MIGRATION_001, "Migration 001, statement 3: boom",
+		assertThat(MemgraphStatements.revertReport(MIGRATION_001, "Migration 001, statement 3: boom", 3,
 				new MemgraphStatements.Revert(List.of(), List.of("index :D(p)"),
 						List.of(new MemgraphStatements.FailedStatement(
 								"CREATE CONSTRAINT ON (n:K) ASSERT n.a IS UNIQUE", "violated")),
 						List.of(), List.of(), List.of("vector index vec :E(emb)"), List.of(), List.of())))
 			.isEqualTo("""
 					Migration 001, statement 3: boom
+					Statements 1 to 2 ran before statement 3 failed.
 					Revert: recreated what the migration dropped: index :D(p).
 					Revert incomplete. Run these by hand before the next migrate:
 					  CREATE CONSTRAINT ON (n:K) ASSERT n.a IS UNIQUE;  (CREATE failed: violated)
 					Dropped by the migration, not restored: vector index vec :E(emb).
 					No history entry was written for 001.""");
-	}
-
-	@ParameterizedTest
-	@CsvSource(delimiter = '|', textBlock = """
-			DROP INDEX ON :L(p)                                    | true
-			/* c */ DROP TEXT INDEX t                              | true
-			// c\\ndrop constraint on (n:L) assert n.u is unique   | true
-			/* DROP */ CREATE INDEX ON :L(p)                       | false
-			CREATE INDEX ON :L(p)                                  | false
-			MATCH (n) DETACH DELETE n                              | false
-			""")
-	void isDrop(String statement, boolean drop) {
-		assertThat(MemgraphStatements.isDrop(statement.replace("\\n", "\n"))).isEqualTo(drop);
 	}
 
 }

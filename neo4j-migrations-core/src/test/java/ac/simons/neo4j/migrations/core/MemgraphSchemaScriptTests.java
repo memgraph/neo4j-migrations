@@ -101,6 +101,7 @@ class MemgraphSchemaScriptTests {
 		assertThat(fake.constraints).isEmpty();
 		assertThat(thrown).isInstanceOf(MigrationsException.class).hasCause(VIOLATION).hasMessage("""
 				Migration 001, statement 3: Unable to create unique constraint :Dup(u)
+				Statements 1 to 2 ran before statement 3 failed.
 				Revert: dropped existence constraint :K(b), index :D(p).
 				No history entry was written for 001.""");
 	}
@@ -127,6 +128,7 @@ class MemgraphSchemaScriptTests {
 		assertThat(fake.constraints).isEmpty();
 		assertThat(thrown).hasMessage("""
 				Migration 001, statement 2: Unable to create unique constraint :Dup(u)
+				Statement 1 ran before statement 2 failed.
 				Revert: dropped unique constraint :K(a).
 				No history entry was written for 001.""");
 	}
@@ -151,6 +153,7 @@ class MemgraphSchemaScriptTests {
 		assertThat(fake.constraints).containsExactly(EXISTS_KB);
 		assertThat(thrown).hasMessage("""
 				Migration 001, statement 3: Unable to create unique constraint :Dup(u)
+				Statements 1 to 2 ran before statement 3 failed.
 				Revert: dropped unique constraint :K(a).
 				Revert incomplete. Run these by hand before the next migrate:
 				  DROP CONSTRAINT ON (n:K) ASSERT EXISTS (n.b);  (DROP failed: %s)
@@ -208,6 +211,7 @@ class MemgraphSchemaScriptTests {
 		assertThat(fake.indexes).isEmpty();
 		assertThat(thrown).hasMessage("""
 				Migration 001, statement 3: Unable to create unique constraint :Dup(u)
+				Statements 1 to 2 ran before statement 3 failed.
 				Revert: dropped index :D(p).
 				Dropped by another session during the migration, not restored: index :Other(z).
 				No history entry was written for 001.""");
@@ -228,6 +232,7 @@ class MemgraphSchemaScriptTests {
 		assertThat(fake.drops()).isEmpty();
 		assertThat(thrown).hasMessage("""
 				Migration 001, statement 3: Unable to create unique constraint :Dup(u)
+				Statements 1 to 2 ran before statement 3 failed.
 				Revert: nothing to drop.
 				Dropped by another session during the migration, not restored: index :D(p).
 				No history entry was written for 001.""");
@@ -265,6 +270,7 @@ class MemgraphSchemaScriptTests {
 		assertThat(fake.drops()).containsExactly("DROP INDEX ON :R(p)");
 		assertThat(thrown).hasMessage("""
 				Migration 001, statement 3: Unable to create unique constraint :Dup(u)
+				Statements 1 to 2 ran before statement 3 failed.
 				Revert: dropped index :R(p).
 				Not reverted (the tool cannot drop this kind): label+future index :O.
 				No history entry was written for 001.""");
@@ -284,6 +290,7 @@ class MemgraphSchemaScriptTests {
 		assertThat(thrown)
 			.hasMessage(MemgraphStatements.mixesSchemaAndData(MemgraphStatements.Subject.migration("001"), 2) + """
 
+					Statement 1 ran before statement 2 failed.
 					Revert: dropped index :D(p).
 					No history entry was written for 001.""");
 	}
@@ -308,6 +315,31 @@ class MemgraphSchemaScriptTests {
 			"Memgraph.ClientError.MemgraphError.MemgraphError",
 			"Managing triggers is not allowed in multicommand transactions.");
 
+	// A form the tool does not know runs on its own once Memgraph refuses it in a
+	// transaction; the revert leaves it and names what changed while it ran.
+	@Test
+	void unknownSchemaStatementIsReportedNotReverted() {
+		Fake fake = failingOnDup();
+		fake.ddl("CREATE INDEX ON :D(p)", f -> f.indexes.add(INDEX_DP));
+		fake.read("CREATE FUTURE INDEX ON :E(p)", f -> {
+			throw new ClientException("Memgraph.ClientError.MemgraphError.MemgraphError",
+					"Index manipulation is not allowed in multicommand transactions.");
+		});
+		fake.ddl("CREATE FUTURE INDEX ON :E(p)", f -> f.indexes.add(INDEX_EP));
+
+		Throwable thrown = fake.execute("CREATE INDEX ON :D(p)", "CREATE FUTURE INDEX ON :E(p)", DUP);
+
+		assertThat(fake.drops()).containsExactly("DROP INDEX ON :D(p)");
+		assertThat(thrown).hasMessage("""
+				Migration 001, statement 3: Unable to create unique constraint :Dup(u)
+				Statements 1 to 2 ran before statement 3 failed.
+				Revert: dropped index :D(p).
+				Statement 2 is no index or constraint statement the tool knows, so the tool did not revert it. \
+				Changes seen while it ran (its own or another session's), to revert by hand: \
+				created index :E(p) (undo: DROP INDEX ON :E(p)).
+				No history entry was written for 001.""");
+	}
+
 	private static Fake failingOnDup() {
 		Fake fake = new Fake();
 		fake.ddl(DUP, f -> {
@@ -329,6 +361,7 @@ class MemgraphSchemaScriptTests {
 		assertThat(fake.indexes).containsExactly(INDEX_DP);
 		assertThat(thrown).hasMessage("""
 				Migration 001, statement 4: Unable to create unique constraint :Dup(u)
+				Statements 1 to 3 ran before statement 4 failed.
 				Revert: dropped index :E(p).
 				No history entry was written for 001.""");
 	}
@@ -344,6 +377,7 @@ class MemgraphSchemaScriptTests {
 		assertThat(fake.indexes).containsExactly(INDEX_DP);
 		assertThat(thrown).hasMessage("""
 				Migration 001, statement 3: Unable to create unique constraint :Dup(u)
+				Statements 1 to 2 ran before statement 3 failed.
 				Revert: dropped index :E(p).
 				Revert: recreated what the migration dropped: index :D(p).
 				No history entry was written for 001.""");
@@ -440,6 +474,7 @@ class MemgraphSchemaScriptTests {
 		assertThat(fake.sent).filteredOn("DROP INDEX ON :D(p)"::equals).hasSize(1);
 		assertThat(thrown).hasMessage("""
 				Migration 001, statement 4: Unable to create unique constraint :Dup(u)
+				Statements 1 to 3 ran before statement 4 failed.
 				Revert: dropped index :E(p).
 				No history entry was written for 001.""");
 	}
@@ -455,6 +490,7 @@ class MemgraphSchemaScriptTests {
 		assertThat(fake.indexes).isEmpty();
 		assertThat(thrown).hasMessage("""
 				Migration 001, statement 4: Unable to create unique constraint :Dup(u)
+				Statements 1 to 3 ran before statement 4 failed.
 				Revert: dropped index :D(p).
 				No history entry was written for 001.""");
 	}
@@ -471,6 +507,7 @@ class MemgraphSchemaScriptTests {
 		assertThat(fake.indexes).containsExactly(INDEX_DP);
 		assertThat(thrown).hasMessage("""
 				Migration 001, statement 2: Unable to create unique constraint :Dup(u)
+				Statement 1 ran before statement 2 failed.
 				Revert incomplete. Run these by hand before the next migrate:
 				  DROP INDEX ON :D(p);  (DROP failed: still present after the DROP)
 				No history entry was written for 001.""");
@@ -492,6 +529,7 @@ class MemgraphSchemaScriptTests {
 			.hasMessage(
 					"""
 							Migration 001, statement 2: Unable to create unique constraint :Dup(u)
+							Statement 1 ran before statement 2 failed.
 							Revert: dropped index :D(p).
 							Schema not read after statement 2 (connection lost): the lines above reflect the schema before it; objects statement 2 created were not dropped.
 							Revert not confirmed: the schema could not be read after the revert (connection lost).
@@ -519,6 +557,7 @@ class MemgraphSchemaScriptTests {
 
 		assertThat(thrown).hasCause(exists).hasMessage("""
 				Migration 001, statement 2: Trigger with the same name already exists.
+				Statement 1 ran before statement 2 failed.
 				Committed, not reverted: statement 1.
 				No history entry was written for 001.""");
 	}
@@ -555,6 +594,7 @@ class MemgraphSchemaScriptTests {
 
 		assertThat(thrown).hasMessage("""
 				Migration 001, statement 3: Unable to create unique constraint :Dup(u)
+				Statements 1 to 2 ran before statement 3 failed.
 				Revert: dropped index :E(p), index :D(p).
 				Dropped by another session during the migration, not restored: index :Other(z).
 				No history entry was written for 001.""");
@@ -573,6 +613,7 @@ class MemgraphSchemaScriptTests {
 
 		assertThat(thrown).hasMessage("""
 				Migration 001, statement 3: Unable to create unique constraint :Dup(u)
+				Statements 1 to 2 ran before statement 3 failed.
 				Revert: dropped index :E(p).
 				Dropped by another session during the migration, not restored: index :D(p).
 				No history entry was written for 001.""");
@@ -590,6 +631,7 @@ class MemgraphSchemaScriptTests {
 
 		assertThat(thrown).hasMessage("""
 				Migration 001, statement 4: Unable to create unique constraint :Dup(u)
+				Statements 1 to 3 ran before statement 4 failed.
 				Revert: nothing to drop.
 				Dropped by another session during the migration, not restored: index :D(p).
 				No history entry was written for 001.""");
@@ -606,6 +648,7 @@ class MemgraphSchemaScriptTests {
 
 		assertThat(thrown).hasMessage("""
 				Migration 001, statement 5: Unable to create unique constraint :Dup(u)
+				Statements 1 to 4 ran before statement 5 failed.
 				Revert: nothing to drop.
 				Dropped by another session during the migration, not restored: index :D(p).
 				No history entry was written for 001.""");
@@ -645,6 +688,7 @@ class MemgraphSchemaScriptTests {
 		assertThat(thrown).hasMessage(
 				"""
 						Migration 001, statement 3: Unable to create unique constraint :Dup(u)
+						Statements 1 to 2 ran before statement 3 failed.
 						Revert: dropped vector index vec :E(emb) (dimension 3, metric l2sq, scalar kind f32).
 						Dropped by the migration, not restored: vector index vec :E(emb) (dimension 2, metric l2sq, scalar kind f32).
 						No history entry was written for 001.""");
@@ -666,6 +710,7 @@ class MemgraphSchemaScriptTests {
 		assertThat(fake.sent).noneMatch(q -> q.startsWith("CREATE INDEX"));
 		assertThat(thrown).hasMessage("""
 				Migration 001, statement 2: Unable to create unique constraint :Dup(u)
+				Statement 1 ran before statement 2 failed.
 				Revert: nothing to drop.
 				Dropped by another session during the migration, not restored: index :D(p).
 				No history entry was written for 001.""");
@@ -684,6 +729,7 @@ class MemgraphSchemaScriptTests {
 		assertThat(thrown).hasMessage(
 				"""
 						Migration 001, statement 3: Unable to create unique constraint :Dup(u)
+						Statements 1 to 2 ran before statement 3 failed.
 						Revert: dropped index :E(p).
 						Dropped by the migration, not restored: vector index vec :E(emb) (dimension 2, metric l2sq, scalar kind f32).
 						No history entry was written for 001.""");
@@ -703,6 +749,7 @@ class MemgraphSchemaScriptTests {
 
 		assertThat(thrown).hasMessage("""
 				Migration 001, statement 3: Unable to create unique constraint :Dup(u)
+				Statements 1 to 2 ran before statement 3 failed.
 				Revert: dropped index :E(p).
 				Revert: recreated what the migration dropped: index :D(p).
 				Dropped by another session during the migration, not restored: index :Other(z).
@@ -720,6 +767,7 @@ class MemgraphSchemaScriptTests {
 
 		assertThat(thrown).hasMessage("""
 				Migration 001, statement 3: Unable to create unique constraint :Dup(u)
+				Statements 1 to 2 ran before statement 3 failed.
 				Revert: recreated what the migration dropped: index :E(p).
 				Dropped by another session during the migration, not restored: index :D(p).
 				No history entry was written for 001.""");
@@ -739,6 +787,7 @@ class MemgraphSchemaScriptTests {
 
 		assertThat(thrown).hasCause(boom).hasMessage("""
 				Migration 001, statement 2: boom
+				Statement 1 ran before statement 2 failed.
 				Revert: dropped index :D(p).
 				Schema not read after statement 2 (connection lost): the lines above reflect the schema before it.
 				Revert not confirmed: the schema could not be read after the revert (connection lost).
@@ -770,6 +819,7 @@ class MemgraphSchemaScriptTests {
 		assertThat(thrown).hasMessage(
 				"""
 						Migration 001, statement 9: Unable to create unique constraint :Dup(u)
+						Statements 1 to 8 ran before statement 9 failed.
 						Revert: dropped type constraint :K(d) IS TYPED INTEGER, vector index vec :E(emb) (dimension 2, metric l2sq, scalar kind f32), text index txt :D, \
 						point index :P(loc), global edge index :(gp), edge index :T(p), edge index :T, label index :L.
 						No history entry was written for 001.""");
@@ -789,7 +839,9 @@ class MemgraphSchemaScriptTests {
 		assertThat(fake.indexes).containsExactly(INDEX_OTHER);
 		assertThat(thrown).hasMessage("""
 				Migration 001, statement 2: Unable to create unique constraint :Dup(u)
+				Statement 1 ran before statement 2 failed.
 				Revert: dropped index :D(p).
+				Created by another session during the migration, not dropped: index :Other(z).
 				No history entry was written for 001.""");
 	}
 
@@ -806,8 +858,9 @@ class MemgraphSchemaScriptTests {
 		assertThat(fake.drops()).isEmpty();
 		assertThat(thrown).hasMessage("""
 				Migration 001, statement 2: Unable to create unique constraint :Dup(u)
+				Statement 1 ran before statement 2 failed.
 				Revert: nothing to drop.
-				Created during the migration and not dropped (the statement's or another session's): index :Other(z), \
+				Created by another session during the migration, not dropped: index :Other(z), \
 				index :E(p).
 				No history entry was written for 001.""");
 	}
@@ -828,6 +881,7 @@ class MemgraphSchemaScriptTests {
 		assertThat(fake.indexes).containsExactly(INDEX_DP);
 		assertThat(thrown).hasMessage("""
 				Migration 001, statement 2: Unable to create unique constraint :Dup(u)
+				Statement 1 ran before statement 2 failed.
 				Revert: recreated what the migration dropped: index :D(p).
 				Dropped by another session during the migration, not restored: index :Other(z).
 				No history entry was written for 001.""");
@@ -848,6 +902,7 @@ class MemgraphSchemaScriptTests {
 		assertThat(fake.constraints).isEmpty();
 		assertThat(thrown).hasMessage("""
 				Migration 001, statement 2: Unable to create unique constraint :Dup(u)
+				Statement 1 ran before statement 2 failed.
 				Revert incomplete. Run these by hand before the next migrate:
 				  CREATE CONSTRAINT ON (n:K) ASSERT n.a IS UNIQUE;  (CREATE failed: %s)
 				No history entry was written for 001.""".formatted(violated.getMessage()));
