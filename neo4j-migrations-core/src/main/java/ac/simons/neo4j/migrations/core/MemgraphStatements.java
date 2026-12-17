@@ -128,8 +128,8 @@ final class MemgraphStatements {
 			Map.entry(Pattern.compile("(?i)\\bREQUIRE\\(.*\\)IS NOT NULL$"),
 					"Memgraph takes an existence constraint on one property without parentheses: REQUIRE n.p IS NOT NULL."),
 			Map.entry(Pattern.compile("(?i)\\bOPTIONS\\{"), "Memgraph takes no OPTIONS clause: remove it."),
-			Map.entry(Pattern.compile("(?i)^CALL db\\.awaitIndexes\\(\\)"),
-					"Memgraph's db.awaitIndexes needs a timeout in seconds, for example CALL db.awaitIndexes(300)."));
+			Map.entry(Pattern.compile("(?i)^CALL db\\.awaitIndexes\\("),
+					"Memgraph builds an index before CREATE INDEX returns, so there is nothing to await: remove the call."));
 
 	/**
 	 * Says what to write instead of a Neo4j form Memgraph refuses.
