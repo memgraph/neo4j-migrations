@@ -799,6 +799,26 @@ class CatalogBasedMigrationTests {
 			verifyNoMoreInteractions(this.session, this.defaultResult, opResult);
 		}
 
+		@Test
+		void memgraphDropsByDefinitionInMemgraphSyntax() {
+			Operation operation = Operation.drop(Name.of("index_name"), false).with(MigrationVersion.withValue("1"));
+			Result opResult = mock(Result.class);
+			ResultSummary resultSummary = mock(ResultSummary.class);
+			SummaryCounters summaryCounters = mock(SummaryCounters.class);
+			given(summaryCounters.indexesRemoved()).willReturn(1);
+			given(resultSummary.counters()).willReturn(summaryCounters);
+			given(opResult.consume()).willReturn(resultSummary);
+			given(this.session.run("DROP INDEX ON :Book(property1, property2)")).willReturn(opResult);
+
+			OperationContext context = new OperationContext(Neo4jVersion.V5, Neo4jEdition.ENTERPRISE, this.catalog,
+					MigrationsConfig.defaultConfig(), () -> this.session, true);
+			Counters counters = operation.execute(context);
+
+			assertThat(counters.indexesRemoved()).isEqualTo(1);
+			verify(this.session).run(this.argumentCaptor.capture());
+			assertThat(this.argumentCaptor.getValue()).isEqualTo("DROP INDEX ON :Book(property1, property2)");
+		}
+
 		@SuppressWarnings("unused")
 		Stream<Arguments> idempotencyOnSupportedTargetsShouldWork() {
 

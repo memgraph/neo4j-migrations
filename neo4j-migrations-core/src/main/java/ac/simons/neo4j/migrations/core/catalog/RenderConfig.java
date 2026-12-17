@@ -51,6 +51,11 @@ public final class RenderConfig {
 	 */
 	private final boolean ignoreName;
 
+	/**
+	 * Flag to render Memgraph syntax where it differs from Neo4j 5.
+	 */
+	private final boolean memgraph;
+
 	@SuppressWarnings("squid:S1874")
 	private final List<AdditionalRenderingOptions> additionalOptions;
 
@@ -71,6 +76,13 @@ public final class RenderConfig {
 	RenderConfig(Neo4jVersion version, Neo4jEdition edition, @Nullable Operator operator, boolean idempotent,
 			boolean ignoreName,
 			@SuppressWarnings("squid:S1874") @Nullable List<AdditionalRenderingOptions> additionalOptions) {
+		this(version, edition, operator, idempotent, ignoreName, false, additionalOptions);
+	}
+
+	RenderConfig(Neo4jVersion version, Neo4jEdition edition, @Nullable Operator operator, boolean idempotent,
+			boolean ignoreName, boolean memgraph,
+			@SuppressWarnings("squid:S1874") @Nullable List<AdditionalRenderingOptions> additionalOptions) {
+		this.memgraph = memgraph;
 		this.version = version;
 		this.edition = edition;
 		this.operator = operator;
@@ -133,6 +145,10 @@ public final class RenderConfig {
 		return this.ignoreName;
 	}
 
+	boolean isMemgraph() {
+		return this.memgraph;
+	}
+
 	@SuppressWarnings("squid:S1874")
 	List<AdditionalRenderingOptions> getAdditionalOptions() {
 		return Collections.unmodifiableList(this.additionalOptions);
@@ -152,7 +168,17 @@ public final class RenderConfig {
 	 * @return a new context ignoring the name
 	 */
 	public RenderConfig ignoreName() {
-		return new RenderConfig(this.version, this.edition, this.operator, this.idempotent, true,
+		return new RenderConfig(this.version, this.edition, this.operator, this.idempotent, true, this.memgraph,
+				this.additionalOptions);
+	}
+
+	/**
+	 * A context for Memgraph: items are dropped by their definition, in Memgraph syntax
+	 * where it differs from Neo4j 5.
+	 * @return a new context for Memgraph
+	 */
+	public RenderConfig forMemgraph() {
+		return new RenderConfig(this.version, this.edition, this.operator, this.idempotent, true, true,
 				this.additionalOptions);
 	}
 
@@ -169,7 +195,7 @@ public final class RenderConfig {
 		}
 
 		return new RenderConfig(this.version, this.edition, this.operator, this.idempotent, this.ignoreName,
-				(newOptions != null) ? List.copyOf(newOptions) : null);
+				this.memgraph, (newOptions != null) ? List.copyOf(newOptions) : null);
 	}
 
 	/**

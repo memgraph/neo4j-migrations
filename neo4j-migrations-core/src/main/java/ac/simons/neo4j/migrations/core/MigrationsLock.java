@@ -176,6 +176,9 @@ final class MigrationsLock {
 
 			RenderConfig dropConfig = RenderConfig.drop()
 				.forVersionAndEdition(cd.getServerVersion(), cd.getServerEdition());
+			if (HBD.isMemgraph(cd)) {
+				dropConfig = dropConfig.ignoreName();
+			}
 			for (Constraint constraint : REQUIRED_CONSTRAINTS) {
 				constraintsDropped += dropConstraint(cd, session, dropConfig, constraint);
 			}
